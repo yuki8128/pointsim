@@ -46,7 +46,7 @@ function openInputApp(saved) {
     }
     return elements.get(id);
   };
-  const app = runInNewContext(script + "\n;({ state, calc, inclOf, itemProductKey })", {
+  const app = runInNewContext(script + "\n;({ state, calc, inclOf, itemProductKey, itemHtml, applyItem, shopUpRateOf })", {
     URL,
     TextDecoder,
     window: {},
@@ -64,11 +64,19 @@ function openInputApp(saved) {
   return { app, elements, element };
 }
 
+const inputIds = { url: "u", price: "p", pointsUsed: "used", shopUp: "x", tax: "t", shop: "s" };
+
 function itemInput(element, it, key, type = "text") {
-  const el = element(`${{ url: "u", price: "p", pointsUsed: "used" }[key]}-${it.id}`);
+  const el = element(`${inputIds[key]}-${it.id}`);
   el.dataset.k = key;
   el.type = type;
-  const row = { dataset: { id: it.id }, querySelector: () => ({ value: "" }) };
+  const row = {
+    dataset: { id: it.id },
+    querySelector: selector => {
+      const k = selector.match(/data-k="([^"]+)"/)?.[1];
+      return k && inputIds[k] ? element(`${inputIds[k]}-${it.id}`) : null;
+    },
+  };
   el.closest = selector => selector === ".item" ? row : null;
   return el;
 }
@@ -194,7 +202,7 @@ test("商品検索APIが失敗しても商品ページから取れたSKU価格�
   const it = { url: inputUrl, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpSource: "auto" };
   app.applyItem(it, result);
   assert.equal(it.price, 3880);
-  assert.equal(it.shopUp, 0);
+  assert.equal(app.shopUpRateOf(it), 0);
   assert.equal(it.status, "err");
   assert.match(it.errMsg, /ショップUP/);
   assert.equal(app.inclOf(it), 3880);
@@ -342,7 +350,7 @@ test("SKU価格だけ取れたときは取得元不明の倍率を使わず手�
 
   const unknown = { url, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpKey: oldKey };
   app.applyItem(unknown, result);
-  assert.equal(unknown.shopUp, 0);
+  assert.equal(unknown.shopUp, 7);
   assert.equal(app.shopUpRateOf(unknown), 0);
 
   const manual = { url, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpSource: "manual" };
@@ -452,4 +460,69 @@ test("URLなしの保存済み手入力商品に初めてSKU URLを設定して�
   input({ target: url });
   assert.equal(it.priceKey, app.itemProductKey(it));
   assert.equal(app.inclOf(it), 3880);
+});
+
+test("旧形式の手入力倍率は移行で手入力として残り、SKU価格だけの再取得で消えない", () => {
+  const url = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const { app } = openInputApp({
+    items: [{ url, shop: "example", price: "", qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen", shopUp: 7 }],
+  });
+  const it = app.state.items[0];
+  const key = app.itemProductKey(it);
+  assert.equal(it.shopUpSource, "manual");
+  app.applyItem(it, {
+    itemName: "生活応援米 10kg",
+    itemUrl: url,
+    shopCode: "example",
+    itemPrice: 3880,
+    taxFlag: 0,
+    variantId: "sku-10",
+    variantTaxRate: 0.08,
+    productKey: key,
+    lookupMissing: "not_found",
+  });
+  assert.equal(it.shopUp, 7);
+  assert.equal(app.shopUpRateOf(it), 7);
+});
+
+test("出所不明でも同じSKUの倍率は残し、種類変更後はショップUP欄を現在の倍率に同期する", () => {
+  const url5 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-5";
+  const url10 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const key5 = "example/12345#sku-5";
+  const { app, elements, element } = openInputApp({
+    items: [{ url: url5, shop: "example", price: 2280, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen", shopUp: 7, priceKey: key5, shopUpKey: key5, title: "生活応援米", itemUrl: url5, fetchedAt: "12/10 20:00" }],
+  });
+  const it = app.state.items[0];
+  const key10 = "example/12345#sku-10";
+  assert.equal(it.shopUpSource, undefined);
+  assert.equal(app.shopUpRateOf(it), 7);
+  app.applyItem(it, {
+    itemName: "生活応援米 5kg",
+    itemUrl: url5,
+    shopCode: "example",
+    itemPrice: 2280,
+    taxFlag: 0,
+    variantId: "sku-5",
+    productKey: key5,
+    lookupMissing: "not_found",
+  });
+  assert.equal(it.shopUp, 7);
+  assert.equal(app.shopUpRateOf(it), 7);
+
+  const input = elements.get("items").listeners.input[0];
+  const shopUp = itemInput(element, it, "shopUp", "number");
+  shopUp.value = "7";
+  const url = itemInput(element, it, "url", "url");
+  url.value = url10;
+  input({ target: url });
+  assert.equal(it.shopUp, 7);
+  assert.equal(app.shopUpRateOf(it), 0);
+  assert.equal(shopUp.value, "0");
+  assert.match(app.itemHtml(it), /data-k="shopUp"[^>]*value="0"/);
+
+  shopUp.value = "1";
+  input({ target: shopUp });
+  assert.equal(+it.shopUp, 1);
+  assert.equal(it.shopUpSource, "manual");
+  assert.equal(app.shopUpRateOf(it), 1);
 });

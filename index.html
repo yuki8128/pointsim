@@ -370,8 +370,14 @@ function loadState() {
     s.items = (s.items || []).map(it => {
       const key = itemProductKey(it);
       const migrated = { ...it, priceKey: it.priceKey ?? key, id: newId(), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) };
-      if (!it.url && +it.price > 0 && it.priceSource == null && !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title) migrated.priceSource = "manual";
-      if (+migrated.shopUp > 0 && migrated.shopUpSource !== "manual" && migrated.shopUpKey == null) migrated.shopUpKey = key;
+      const noAutoEvidence = !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title;
+      if (!it.url && +it.price > 0 && it.priceSource == null && noAutoEvidence) migrated.priceSource = "manual";
+      if (+migrated.shopUp > 0 && migrated.shopUpSource == null) {
+        if (noAutoEvidence) {
+          migrated.shopUpSource = "manual";
+          migrated.shopUpKey = "";
+        } else if (migrated.shopUpKey == null) migrated.shopUpKey = key;
+      }
       migrated.couponType = couponTypeOf(migrated);
       migrated.coupon = couponInputOf(migrated);
       migrated.pointsUsed = requestedPointsUsedOf(migrated);
@@ -782,7 +788,7 @@ function itemHtml(it) {
       <div class="f-price"><label for="p-${it.id}">価格（税込）</label><input type="number" id="p-${it.id}" data-k="price" min="0" step="1" value="${esc(it.price)}"></div>
       <div class="f-qty"><label for="q-${it.id}">個数</label><input type="number" id="q-${it.id}" data-k="qty" min="1" step="1" value="${esc(it.qty)}"></div>
       <div class="f-tax"><label for="t-${it.id}">税率</label><select id="t-${it.id}" data-k="tax"><option value="10"${+it.tax === 10 ? " selected" : ""}>10%</option><option value="8"${+it.tax === 8 ? " selected" : ""}>8%</option></select></div>
-      <div class="f-mul"><label for="x-${it.id}">ショップUP（+倍）</label><input type="number" id="x-${it.id}" data-k="shopUp" min="0" step="1" value="${esc(it.shopUp)}"></div>
+      <div class="f-mul"><label for="x-${it.id}">ショップUP（+倍）</label><input type="number" id="x-${it.id}" data-k="shopUp" min="0" step="1" value="${esc(shopUpRateOf(it))}"></div>
       <div class="f-del"><button type="button" class="ghost del" data-del="${it.id}" aria-label="この商品を削除">✕</button></div>
     </div>
     <div class="item-payment">
@@ -1221,12 +1227,6 @@ function applyItem(it, x) {
     it.shopUpKey = resultProductKey;
   } else {
     it.apiRate = undefined;
-    const autoApplies = it.shopUpSource === "auto" && it.shopUpKey === resultProductKey;
-    if (x.lookupMissing && it.shopUpSource !== "manual" && !autoApplies) {
-      it.shopUp = 0;
-      it.shopUpSource = "";
-      it.shopUpKey = "";
-    }
   }
   it.ptEnd = x.pointRateEndTime || "";
   it.availability = x.availability;
@@ -1288,6 +1288,8 @@ $("items").addEventListener("input", e => {
       if (taxInput) taxInput.value = "10";
     }
     if (it.shopUpSource !== "manual" && +it.shopUp > 0 && !it.shopUpKey && oldKey) it.shopUpKey = oldKey;
+    const shopUpInput = row.querySelector('[data-k="shopUp"]');
+    if (shopUpInput) shopUpInput.value = String(shopUpRateOf(it));
     const p = parseUrl(el.value);
     if (p && p.shop && (!it.shop || it._autoShop)) { it.shop = p.shop; it._autoShop = true; row.querySelector('[data-k="shop"]').value = p.shop; }
   }
