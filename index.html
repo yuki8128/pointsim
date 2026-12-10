@@ -375,8 +375,8 @@ function loadState() {
       const noAutoEvidence = !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title;
       const sampleItem = (it.shop || "").startsWith("sample-");
       if (+it.price > 0 && it.priceSource == null && noAutoEvidence && !sampleItem) migrated.priceSource = "manual";
-      if (!(it.url || "").trim() && !migrated.priceKey) migrated.priceKey = PRODUCTLESS_PRICE_KEY;
-      if (migrated.priceKey === PRODUCTLESS_PRICE_KEY && key && migrated.priceSource === "manual") migrated.priceKey = key;
+      if (!(it.url || "").trim() && !migrated.priceKey && migrated.priceSource === "manual") migrated.priceKey = PRODUCTLESS_PRICE_KEY;
+      if (migrated.priceKey === PRODUCTLESS_PRICE_KEY && (it.url || "").trim() && migrated.priceSource === "manual") migrated.priceKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null && (it.shop || "").startsWith("sample-") && key) migrated.shopUpKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null) {
         if (noAutoEvidence) {
@@ -1324,7 +1324,7 @@ $("items").addEventListener("change", e => {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
     if (it) {
       const newKey = itemProductKey(it);
-      if (it.priceKey === PRODUCTLESS_PRICE_KEY && newKey && it.priceSource === "manual") it.priceKey = newKey;
+      if (it.priceKey === PRODUCTLESS_PRICE_KEY && (it.url || "").trim() && it.priceSource === "manual") it.priceKey = newKey;
       it.title = ""; it.shopName = ""; it.status = ""; enqueue(it);
     }
   }

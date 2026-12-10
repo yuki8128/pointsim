@@ -552,6 +552,38 @@ test("取得情報のない旧形式商品はURLがあっても価格を手入�
   assert.equal(app.state.items[1].priceSource, undefined);
 });
 
+test("楽天ブックスのURLを確定するとURLなし印を外し、別SKUへ価格を引き継がない", () => {
+  const { app, elements, element } = openInputApp({
+    items: [{ url: "", shop: "", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  const input = elements.get("items").listeners.input[0];
+  const change = elements.get("items").listeners.change[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "https://books.rakuten.co.jp/rb/123456/";
+  input({ target: url });
+  change({ target: url });
+  assert.equal(it.priceKey, "");
+  assert.equal(app.inclOf(it), 2800);
+
+  url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  change({ target: url });
+  assert.equal(it.priceKey, "");
+  assert.equal(app.inclOf(it), 0);
+});
+
+test("取得履歴のある旧形式のURLなし商品は空の価格キーのまま価格を使う", () => {
+  const productUrl = "https://item.rakuten.co.jp/example/12345/";
+  const { app } = openInputApp({
+    items: [{ url: "", shop: "example", price: 4000, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen", title: "旧商品", itemUrl: productUrl, fetchedAt: "12/10 20:00" }],
+  });
+  const it = app.state.items[0];
+  assert.equal(it.priceSource, undefined);
+  assert.equal(it.priceKey, "");
+  assert.equal(app.inclOf(it), 4000);
+});
+
 test("旧形式の手入力倍率は移行で手入力として残り、SKU価格だけの再取得で消えない", () => {
   const url = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   const { app } = openInputApp({
