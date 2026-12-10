@@ -215,7 +215,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
             <button class="ghost" id="clearNo" type="button">やめる</button>
           </span>
         </div>
-        <p class="note">URLから商品名・価格・ショップ倍率を自動で取得し、ショップごとに買いまわりの店舗数を数えます。「ショップUP」は商品ページの「○倍UP」（内訳の「アイテムポイントアップ分」）の数字です。ポイントアップがない商品は0です。24時間以内に終わるポイントアップは自動取得できないので、商品ページと違うときは手で直してください。食品など軽減税率の商品は税率を8%に切り替えてください。</p>
+        <p class="note">URLから商品名・価格・ショップ倍率を自動で取得し、ショップごとに買いまわりの店舗数を数えます。「ショップUP」は商品ページの「○倍UP」（内訳の「アイテムポイントアップ分」）の数字です。ポイントアップがない商品は0です。24時間以内に終わるポイントアップは自動取得できないので、商品ページと違うときは手で直してください。食品など軽減税率の商品は税率を8%に切り替えてください。対象商品指定クーポンを使う商品には、値引き額（個数分の合計）を「クーポン値引き」に入力してください。</p>
         <div class="row-actions"><button id="refetch" type="button">価格と倍率を取り直す</button><span class="note" id="fetchMsg"></span></div>
         <div id="items"></div>
       </section>
@@ -268,7 +268,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
   <footer>
     <span>利用ポイントは1pt＝1円です。通常ポイント・ショップUP・買いまわりにはポイントで支払った分も含みます。</span>
     <span>同じショップの商品は1注文として計算します。楽天カード通常分は税込額から、カード特典分・楽天銀行＋楽天カード・5と0のつく日は税抜額から利用ポイントを引き、ショップごとに端数を切り捨てます。<a href="https://ichiba.faq.rakuten.net/detail/000031091" target="_blank" rel="noopener">楽天市場の計算例</a></span>
-    <span>クーポン値引き、送料、月内にすでに使った上限枠は反映していません。実際の付与は楽天の判定に従います。キャンペーンの条件は<a href="https://event.rakuten.co.jp/campaign/point-up/everyday/point/" target="_blank" rel="noopener">SPUの公式ページ</a>などで確認してください。</span>
+    <span>商品ごとのクーポン値引きは、税込の支払額と税抜のポイント対象額から同額を引いて計算します（<a href="https://ichiba.faq.rakuten.net/detail/000031164" target="_blank" rel="noopener">楽天市場のクーポン計算例</a>）。クーポン適用後の金額が1,000円（税込）未満になったショップは買いまわりに数えません。店内全商品対象クーポンの按分、送料無料クーポン、送料、月内にすでに使った上限枠は反映していません。実際の付与は楽天の判定に従います。キャンペーンの条件は<a href="https://event.rakuten.co.jp/campaign/point-up/everyday/point/" target="_blank" rel="noopener">SPUの公式ページ</a>などで確認してください。</span>
     <span>このツールは個人が制作・運営しているもので、楽天グループ株式会社とは関係ありません。計算結果によって生じた損害について制作者は責任を負いません。入力内容はお使いのブラウザ内にだけ保存され、外部のサーバーには送信しません（商品情報の取得で楽天ウェブサービスに商品コードを問い合わせる場合を除く）。</span>
     <span class="credit">
       <a href="https://www.rakuten.co.jp/" target="_blank" rel="noopener">楽天市場</a>
@@ -332,7 +332,7 @@ const newId = () => "i" + (uid++) + Date.now().toString(36);
 function defaultState() {
   return {
     sample: true,
-    items: SAMPLE_ITEMS.map(x => ({ id: newId(), pointsUsed: 0, ...x })),
+    items: SAMPLE_ITEMS.map(x => ({ id: newId(), pointsUsed: 0, coupon: 0, ...x })),
     mode: "marathon", priorShops: 0, priorEx: 0, campCap: 7000,
     spu: DEFAULT_SPU.map(x => ({ ...x })),
     extras: DEFAULT_EXTRAS.map(x => ({ ...x })),
@@ -355,7 +355,7 @@ function loadState() {
       if (saved) saved.basis = r.basis;
       else s.extras.push(r);
     });
-    s.items = (s.items || []).map(it => ({ ...it, id: newId(), pointsUsed: pointsUsedOf(it), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) }));
+    s.items = (s.items || []).map(it => ({ ...it, id: newId(), coupon: couponOf(it), pointsUsed: requestedPointsUsedOf(it), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) }));
     return { ...d, ...s };
   } catch (e) { return defaultState(); }
 }
@@ -387,9 +387,26 @@ function inclOf(it) {
 }
 const exOf = it => Math.floor(inclOf(it) * 100 / (100 + (+it.tax || 10)));
 
-function pointsUsedOf(it) {
+function couponOf(it) {
+  const requested = Number(it.coupon);
+  return Number.isFinite(requested) ? Math.max(0, Math.floor(Math.min(requested, inclOf(it)))) : 0;
+}
+
+function discountedInclOf(it) {
+  return Math.max(0, inclOf(it) - couponOf(it));
+}
+
+function discountedExOf(it) {
+  return Math.max(0, exOf(it) - couponOf(it));
+}
+
+function requestedPointsUsedOf(it) {
   const requested = Number(it.pointsUsed);
   return Number.isFinite(requested) ? Math.max(0, Math.floor(Math.min(requested, inclOf(it)))) : 0;
+}
+
+function pointsUsedOf(it) {
+  return Math.min(requestedPointsUsedOf(it), Math.floor(discountedInclOf(it)));
 }
 
 function rewardBasis(amounts, basis) {
@@ -435,19 +452,23 @@ function calc(s) {
     const key = shopKey(it);
     if (!shops.has(key)) {
       const name = (it.shop || "").trim() || "（ショップ未入力 " + (idx + 1) + "）";
-      shops.set(key, { key, name, incl: 0, ex: 0, used: 0, shopPts: 0, items: [] });
+      shops.set(key, { key, name, listIncl: 0, listEx: 0, incl: 0, ex: 0, coupon: 0, used: 0, shopPts: 0, items: [] });
     }
     const g = shops.get(key);
-    const ex = exOf(it), incl = inclOf(it), used = pointsUsedOf(it);
+    const listIncl = inclOf(it), listEx = exOf(it), coupon = couponOf(it);
+    const incl = discountedInclOf(it), ex = discountedExOf(it), used = pointsUsedOf(it);
     const shopPts = Math.floor(ex * Math.max(0, +it.shopUp || 0) / 100);
-    perItem[it.id] = { incl, ex, used, qty: Math.max(1, +it.qty || 1), pts: s.ovOn ? 0 : shopPts };
+    perItem[it.id] = { incl, ex, listIncl, listEx, coupon, used, qty: Math.max(1, +it.qty || 1), pts: s.ovOn ? 0 : shopPts };
     g.items.push(it);
-    g.incl += incl; g.ex += ex; g.used += used; g.shopPts += shopPts;
+    g.listIncl += listIncl; g.listEx += listEx; g.incl += incl; g.ex += ex; g.coupon += coupon; g.used += used; g.shopPts += shopPts;
   });
   const groups = [...shops.values()];
   const includedItems = groups.flatMap(g => g.items);
-  const cartIncl = groups.reduce((a, g) => a + g.incl, 0);
-  const cartEx = groups.reduce((a, g) => a + g.ex, 0);
+  const cartIncl = groups.reduce((a, g) => a + g.listIncl, 0);
+  const cartEx = groups.reduce((a, g) => a + g.listEx, 0);
+  const coupon = groups.reduce((a, g) => a + g.coupon, 0);
+  const discountedIncl = groups.reduce((a, g) => a + g.incl, 0);
+  const discountedEx = groups.reduce((a, g) => a + g.ex, 0);
   const used = groups.reduce((a, g) => a + g.used, 0);
   const lines = [];
 
@@ -466,7 +487,7 @@ function calc(s) {
   s.spu.filter(r => r.on).forEach(r => lines.push({ ...ruleLine(r), group: "SPU" }));
 
   const shopPts = groups.reduce((a, g) => a + g.shopPts, 0);
-  const shopUpW = cartEx ? includedItems.reduce((a, it) => a + exOf(it) * Math.max(0, +it.shopUp || 0), 0) / cartEx : 0;
+  const shopUpW = discountedEx ? includedItems.reduce((a, it) => a + perItem[it.id].ex * Math.max(0, +it.shopUp || 0), 0) / discountedEx : 0;
   if (shopPts > 0) lines.push({ label: "ショップUP", mult: shopUpW, pts: shopPts, raw: shopPts, group: "shop" });
 
   let camp = null;
@@ -475,7 +496,7 @@ function calc(s) {
     const prior = Math.max(0, Math.min(10, Math.floor(+s.priorShops || 0)));
     const n = Math.min(10, prior + qualifying);
     const priorEx = Math.max(0, +s.priorEx || 0);
-    const totalEx = priorEx + cartEx;
+    const totalEx = priorEx + discountedEx;
     const bonus = Math.max(0, n - 1);
     const cap = +s.campCap || 0;
     const lim = v => cap > 0 ? Math.min(v, cap) : v;
@@ -495,7 +516,7 @@ function calc(s) {
   s.extras.filter(r => r.on).forEach(r => lines.push({ ...ruleLine(r), group: "extra" }));
 
   const computed = lines.reduce((a, l) => a + l.pts, 0);
-  const override = s.ovOn ? Math.floor(cartEx * (+s.ovVal || 0) / 100) : null;
+  const override = s.ovOn ? Math.floor(discountedEx * (+s.ovVal || 0) / 100) : null;
   const total = override ?? computed;
   const items = Object.values(perItem);
   // 配分済みの特典を除いた残りと、手入力倍率のポイントは税抜商品額の比率で配分する。
@@ -510,10 +531,11 @@ function calc(s) {
   const capLoss = override !== null ? 0 : lines.reduce((a, l) => a + Math.max(0, (l.raw ?? l.pts) - l.pts), 0);
   return {
     groups, itemCount: includedItems.length, cartIncl, cartEx, lines, camp, computed, override, total, dispMult, capLoss,
-    rate: cartIncl ? total / cartIncl * 100 : 0,
-    mult: cartEx ? total / cartEx * 100 : 0,
-    net: cartIncl - total,
-    used, payable: cartIncl - used, perItem,
+    coupon, discountedIncl, discountedEx,
+    rate: discountedIncl ? total / discountedIncl * 100 : 0,
+    mult: discountedEx ? total / discountedEx * 100 : 0,
+    net: discountedIncl - total,
+    used, payable: discountedIncl - used, perItem,
   };
 }
 
@@ -578,19 +600,23 @@ function itemHtml(it) {
       <div class="f-del"><button type="button" class="ghost del" data-del="${it.id}" aria-label="この商品を削除">✕</button></div>
     </div>
     <div class="item-payment">
+      <div class="fld"><label for="coupon-${it.id}">クーポン値引き（個数分の合計）</label><input type="number" inputmode="numeric" id="coupon-${it.id}" data-k="coupon" min="0" step="1" placeholder="0"></div>
       <div class="fld"><label for="used-${it.id}">利用ポイント（個数分の合計）</label><input type="number" inputmode="numeric" id="used-${it.id}" data-k="pointsUsed" min="0" step="1" placeholder="0"></div>
-      <div class="fld"><label for="due-${it.id}">残り支払額</label><output id="due-${it.id}" for="p-${it.id} q-${it.id} used-${it.id}"></output></div>
+      <div class="fld"><label for="due-${it.id}">残り支払額</label><output id="due-${it.id}" for="p-${it.id} q-${it.id} coupon-${it.id} used-${it.id}"></output></div>
     </div>
     <div class="item-eff" data-eff="${it.id}"></div>
   </div>`;
 }
 
 function updateItemPayment(it) {
-  const incl = inclOf(it), used = pointsUsedOf(it);
+  const incl = inclOf(it), coupon = couponOf(it), afterCoupon = discountedInclOf(it), used = pointsUsedOf(it);
+  const couponInput = $("coupon-" + it.id);
+  couponInput.max = Math.floor(incl);
+  if (+couponInput.value !== coupon) couponInput.value = coupon || "";
   const input = $("used-" + it.id);
-  input.max = Math.floor(incl);
+  input.max = Math.floor(afterCoupon);
   if (+input.value !== used) input.value = used || "";
-  $("due-" + it.id).value = yen(incl - used);
+  $("due-" + it.id).value = yen(afterCoupon - used);
 }
 
 function updateShopHeads(groups) {
@@ -648,6 +674,7 @@ function renderSummary() {
     <div class="big"><b>${num(r.total)}</b><span>pt</span></div>
     <div class="kicker">計算対象 ${r.itemCount}商品・${r.groups.length}ショップ／商品合計 ${yen(r.cartIncl)}（税抜 ${yen(r.cartEx)}）</div>
     <dl class="payment-totals">
+      ${r.coupon ? `<dt>クーポン値引き</dt><dd>−${yen(r.coupon)}</dd>` : ""}
       <dt>利用ポイント</dt><dd>${num(r.used)} pt</dd>
       <dt>残り支払額</dt><dd>${yen(r.payable)}</dd>
     </dl>
@@ -655,7 +682,7 @@ function renderSummary() {
       <div><small>表示倍率（上限なし）</small><b>${fmtMul(r.dispMult)}倍</b><small>楽天の「ポイント○倍」と同じ数え方</small></div>
       <div><small>実質倍率（上限込み）</small><b>${fmtMul(r.mult)}倍</b>${r.capLoss > 0 ? `<small class="loss">上限で −${num(r.capLoss)}pt</small>` : "<small>上限による目減りなし</small>"}</div>
       <div><small>還元率（税込比）</small><b>${(Math.round(r.rate * 10) / 10).toFixed(1)}%</b></div>
-      <div><small>実質価格</small><b>${yen(r.net)}</b><small>商品合計 − 獲得ポイント</small></div>
+      <div><small>実質価格</small><b>${yen(r.net)}</b><small>クーポン適用後の商品額 − 獲得ポイント</small></div>
     </div>
     <table class="lines">
       ${rows}
@@ -668,6 +695,7 @@ function renderSummary() {
     if (!e || !e.incl) { el.innerHTML = ""; return; }
     el.innerHTML = `<span>実質価格</span><b>${yen(e.net)}</b>` +
       (e.qty > 1 ? `<span>（1個あたり ${yen(e.unit)}）</span>` : "") +
+      (e.coupon ? `<span class="sub">クーポン −${yen(e.coupon)}</span>` : "") +
       `<span class="sub">${yen(e.incl)} − 獲得 ${num(e.pts)}pt・${fmtMul(e.mult)}倍</span>`;
   });
   updateShopHeads(r.groups);
@@ -682,7 +710,7 @@ function renderHints(r) {
       const short = r.groups.filter(g => g.incl > 0 && g.incl < 1000);
       short.forEach(g => h.push(["w", `${g.name} はあと${yen(1000 - g.incl)}で買いまわり1店舗に数えられます。`]));
       if (r.camp.n >= 10) h.push(["", "買いまわりは10店舗に到達しています。"]);
-      else if (r.camp.nextGain > 0) h.push(["", `あと${10 - r.camp.n}店舗（各1,000円以上）で買いまわり最大の+9倍です。次の1店舗で+1倍上がると、今のカゴの分だけでおよそ${num(r.camp.nextGain)}pt増えます${r.camp.nextGain < Math.floor((r.camp.priorEx + r.cartEx) / 100) ? "（上限で頭打ち）" : ""}。`]);
+      else if (r.camp.nextGain > 0) h.push(["", `あと${10 - r.camp.n}店舗（各1,000円以上）で買いまわり最大の+9倍です。次の1店舗で+1倍上がると、今のカゴの分だけでおよそ${num(r.camp.nextGain)}pt増えます${r.camp.nextGain < Math.floor((r.camp.priorEx + r.discountedEx) / 100) ? "（上限で頭打ち）" : ""}。`]);
       if (r.camp.remainingEx > 0) h.push(["", `今の倍率なら、買いまわり上限まであと税抜${yen(r.camp.remainingEx)}分買えます。`]);
     }
   }
@@ -809,7 +837,7 @@ function applyItem(it, x) {
   it.shopName = x.shopName || "";
   const base = +x.itemPrice || 0;
   it.price = x.taxFlag === 1 ? Math.round(base * (100 + (+it.tax || 10)) / 100) : base;
-  it.pointsUsed = pointsUsedOf(it);
+  it.pointsUsed = requestedPointsUsedOf(it);
   it.apiRate = +x.pointRate || 1;
   it.shopUp = it.apiRate - 1; // APIの pointRate は通常分1倍を含む合計（「9倍UP」なら10）
   it.ptEnd = x.pointRateEndTime || "";
@@ -835,8 +863,9 @@ $("items").addEventListener("input", e => {
   const it = state.items.find(x => x.id === row.dataset.id); if (!it) return;
   const k = el.dataset.k;
   it[k] = el.type === "checkbox" ? el.checked : el.value;
-  if (k === "pointsUsed") it.pointsUsed = pointsUsedOf(it);
-  if (k === "pointsUsed" || k === "price" || k === "qty") updateItemPayment(it);
+  if (k === "pointsUsed") it.pointsUsed = requestedPointsUsedOf(it);
+  if (k === "coupon") it.coupon = couponOf(it);
+  if (k === "pointsUsed" || k === "coupon" || k === "price" || k === "qty") updateItemPayment(it);
   if (k !== "included") state.sample = false;
   if (k === "url") {
     const p = parseUrl(el.value);
@@ -851,7 +880,7 @@ $("items").addEventListener("change", e => {
   if (k === "price" || k === "qty") {
     // 桁を打ち直している途中では利用ポイントを失わないよう、編集の確定時に上限を保存する。
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
-    if (it) { it.pointsUsed = pointsUsedOf(it); save(); }
+    if (it) { it.coupon = couponOf(it); it.pointsUsed = requestedPointsUsedOf(it); save(); }
   }
   if (k === "url") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
@@ -878,7 +907,7 @@ $("addBulk").addEventListener("click", () => {
   if (state.sample) { state.items = []; state.sample = false; }
   lines.forEach(u => {
     const p = parseUrl(u);
-    const it = { id: newId(), url: p.url, name: "", shop: p.shop, _autoShop: true, price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0 };
+    const it = { id: newId(), url: p.url, name: "", shop: p.shop, _autoShop: true, price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0, coupon: 0 };
     state.items.push(it);
     enqueue(it);
   });
@@ -890,7 +919,7 @@ $("addBulk").addEventListener("click", () => {
 });
 $("addBlank").addEventListener("click", () => {
   if (state.sample) { state.items = []; state.sample = false; }
-  const it = { id: newId(), url: "", name: "", shop: "", price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0 };
+  const it = { id: newId(), url: "", name: "", shop: "", price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0, coupon: 0 };
   state.items.push(it);
   renderItems(); refresh();
   document.getElementById("u-" + it.id)?.focus();
