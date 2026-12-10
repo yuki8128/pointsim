@@ -23,7 +23,9 @@ function loadApp(config = {}) {
 
 function pageHtml() {
   return `<html><body><script type="application/json" id="item-page-app-data">${JSON.stringify({
+    shop: { shopName: "米の店" },
     api: { data: { itemInfoSku: {
+      title: "生活応援米 5kg 10kg",
       payment: { taxIncluded: true, taxRate: 0.08 },
       sku: [
         { variantId: "sku-5", selectorValues: ["５kg"], taxIncludedPrice: 2280, hidden: false, shipping: { postageIncluded: true } },
@@ -114,4 +116,113 @@ test("プロキシ未設定ではSKU価格を最小価格で誤上書きせず�
   assert.equal(it.status, "err");
   assert.match(it.errMsg, /itemPageProxy/);
   assert.match(it.errMsg, /価格を手で入力/);
+});
+
+test("商品検索APIが失敗しても商品ページから取れたSKU価格は反映する", async () => {
+  const app = loadApp({ itemPageProxy: "https://proxy.example/fetch?url={url}" });
+  app.callApi = async () => {
+    const e = new Error("lookup failed");
+    e.code = "lookup_failed";
+    throw e;
+  };
+  const bytes = new TextEncoder().encode(pageHtml());
+  app.fetch = async () => ({
+    ok: true,
+    headers: { get: () => "text/html; charset=utf-8" },
+    arrayBuffer: async () => bytes.buffer,
+  });
+
+  const inputUrl = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const result = await app.lookup(app.parseUrl(inputUrl));
+  assert.equal(result.itemPrice, 3880);
+  assert.equal(result.itemName, "生活応援米 5kg 10kg");
+  assert.equal(result.shopName, "米の店");
+  assert.equal(result.lookupMissing, "lookup_failed");
+
+  const it = { url: inputUrl, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpSource: "auto" };
+  app.applyItem(it, result);
+  assert.equal(it.price, 3880);
+  assert.equal(it.shopUp, 0);
+  assert.equal(it.status, "err");
+  assert.match(it.errMsg, /ショップUP/);
+  assert.equal(app.inclOf(it), 3880);
+});
+
+test("種類が変わったときは変更前の価格を集計せず、同じ種類の手入力価格は保つ", () => {
+  const app = loadApp();
+  const url5 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-5";
+  const url10 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const missing = { ...hit, variantId: "sku-10", variantPriceMissing: "no_proxy" };
+
+  const it = {
+    url: url5,
+    price: 2280,
+    qty: 1,
+    tax: 10,
+    pointsUsed: 0,
+    priceKey: app.itemProductKey({ url: url5 }),
+    priceSource: "auto",
+  };
+  it.url = url10;
+  assert.equal(app.inclOf(it), 0);
+  app.applyItem(it, missing);
+  assert.equal(it.price, 2280);
+  assert.equal(app.inclOf(it), 0);
+
+  const manual = {
+    url: url10,
+    price: 2500,
+    qty: 1,
+    tax: 10,
+    pointsUsed: 0,
+    priceKey: app.itemProductKey({ url: url10 }),
+    priceSource: "manual",
+  };
+  app.applyItem(manual, missing);
+  assert.equal(app.inclOf(manual), 2500);
+
+  const legacy = { url: url10, price: 2280, qty: 1, tax: 10, pointsUsed: 0 };
+  app.applyItem(legacy, missing);
+  assert.equal(app.inclOf(legacy), 0);
+});
+
+test("自動取得した税率は種類指定のない商品で既定に戻し、手動税率は自動上書きしない", () => {
+  const app = loadApp();
+  const normalUrl = "https://item.rakuten.co.jp/example/12345/";
+  const auto = { url: normalUrl, price: "", qty: 1, tax: 8, taxSource: "auto", pointsUsed: 0 };
+  app.applyItem(auto, { ...hit, itemPrice: 2000, taxFlag: 1 });
+  assert.equal(auto.tax, 10);
+  assert.equal(auto.taxSource, "");
+  assert.equal(auto.price, 2200);
+
+  const manual = {
+    url: "https://item.rakuten.co.jp/example/12345/?variantId=sku-10",
+    price: "",
+    qty: 1,
+    tax: 10,
+    taxSource: "manual",
+    pointsUsed: 0,
+  };
+  app.applyItem(manual, { ...hit, itemPrice: 3880, taxFlag: 0, variantId: "sku-10", variantTaxRate: 0.08 });
+  assert.equal(manual.tax, 10);
+});
+
+test("保存済みの価格は読み込み時に現在の商品へ結び付け、種類変更後は外す", () => {
+  const url5 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-5";
+  const url10 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const saved = { items: [{ url: url5, price: 2280, qty: 1, tax: 10, pointsUsed: 0 }] };
+  const app = runInNewContext(script + "\n;({ state, inclOf, itemProductKey })", {
+    URL,
+    window: {},
+    localStorage: { getItem: () => JSON.stringify(saved) },
+    document: {
+      getElementById: () => ({ style: {}, addEventListener() {} }),
+      querySelectorAll: () => [],
+    },
+  });
+  const it = app.state.items[0];
+  assert.equal(it.priceKey, app.itemProductKey(it));
+  assert.equal(app.inclOf(it), 2280);
+  it.url = url10;
+  assert.equal(app.inclOf(it), 0);
 });
