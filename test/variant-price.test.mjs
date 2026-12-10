@@ -452,8 +452,12 @@ test("URLを消しても自動取得した変更前価格は使わず手入力�
   const app = loadApp();
   const auto = { url: "", price: 3880, qty: 1, tax: 10, priceSource: "auto", priceKey: "example/12345#sku-10" };
   const manual = { url: "", price: 3880, qty: 1, tax: 10, priceSource: "manual", priceKey: "example/12345#sku-10" };
+  const unknown = { url: "", price: 3880, qty: 1, tax: 10, priceKey: "example/12345#sku-10" };
+  const urlless = { url: "", price: 3880, qty: 1, tax: 10, priceKey: "" };
   assert.equal(app.inclOf(auto), 0);
   assert.equal(app.inclOf(manual), 3880);
+  assert.equal(app.inclOf(unknown), 0);
+  assert.equal(app.inclOf(urlless), 3880);
 });
 
 test("URLなしの保存済み手入力商品に初めてSKU URLを設定しても価格を使う", () => {

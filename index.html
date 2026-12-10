@@ -422,7 +422,7 @@ function itemProductKey(it) {
 
 function isPriceUsable(it) {
   const current = itemProductKey(it);
-  if (!current) return it.priceSource !== "auto" || !it.priceKey;
+  if (!current) return !it.priceKey || it.priceSource === "manual";
   return it.priceKey === current;
 }
 
