@@ -1269,6 +1269,7 @@ $("items").addEventListener("input", e => {
   const el = e.target, row = el.closest(".item"); if (!row || !el.dataset.k) return;
   const it = state.items.find(x => x.id === row.dataset.id); if (!it) return;
   const k = el.dataset.k;
+  const hadUrl = k === "url" && !!(it.url || "").trim();
   const oldKey = k === "url" ? itemProductKey(it) : "";
   if (k !== "shop") it[k] = el.type === "checkbox" ? el.checked : el.value;
   if (k === "price") {
@@ -1284,7 +1285,7 @@ $("items").addEventListener("input", e => {
   if (k === "url") {
     const newKey = itemProductKey(it);
     if (it.priceKey == null && oldKey) it.priceKey = oldKey;
-    else if (!oldKey && it.priceKey === "" && newKey && it.priceSource === "manual") it.priceKey = newKey;
+    else if (!hadUrl && it.priceKey === "" && newKey && it.priceSource === "manual") it.priceKey = newKey;
     if (it.taxSource === "auto" && oldKey !== newKey) {
       it.tax = 10;
       it.taxSource = "";

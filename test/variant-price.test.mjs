@@ -472,6 +472,26 @@ test("URLなしの保存済み手入力商品に初めてSKU URLを設定して�
   assert.equal(app.inclOf(it), 3880);
 });
 
+test("キーを作れない既存URLからSKU URLへ差し替えても旧価格を自動で引き継がない", () => {
+  const { app, elements, element } = openInputApp({
+    items: [{ url: "https://books.rakuten.co.jp/rb/123456/", shop: "楽天ブックス", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  assert.equal(it.priceSource, "manual");
+  const input = elements.get("items").listeners.input[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  assert.equal(it.priceKey, "");
+  assert.equal(app.inclOf(it), 0);
+
+  const click = elements.get("items").listeners.click[0];
+  const button = { dataset: { usePrice: it.id }, closest: selector => selector === "[data-use-price]" ? button : null };
+  click({ target: button });
+  assert.equal(it.priceKey, app.itemProductKey(it));
+  assert.equal(app.inclOf(it), 2800);
+});
+
 test("取得情報付きの旧形式商品はURLを消すと再読み込み後も価格を計算しない", () => {
   const productUrl = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   const first = openInputApp({
