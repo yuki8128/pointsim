@@ -1286,7 +1286,7 @@ $("items").addEventListener("input", e => {
   if (k !== "shop") it[k] = el.type === "checkbox" ? el.checked : el.value;
   if (k === "price") {
     it.priceSource = "manual";
-    it.priceKey = itemProductKey(it) || ((it.url || "").trim() ? "" : PRODUCTLESS_PRICE_KEY);
+    it.priceKey = itemProductKey(it) || PRODUCTLESS_PRICE_KEY;
   }
   if (k === "tax") it.taxSource = "manual";
   if (k === "shopUp") { it.shopUpSource = "manual"; it.shopUpKey = ""; }
@@ -1354,7 +1354,7 @@ $("items").addEventListener("click", e => {
     const it = state.items.find(x => x.id === usePrice.dataset.usePrice);
     if (it) {
       it.priceSource = "manual";
-      it.priceKey = itemProductKey(it) || ((it.url || "").trim() ? "" : PRODUCTLESS_PRICE_KEY);
+      it.priceKey = itemProductKey(it) || PRODUCTLESS_PRICE_KEY;
       state.sample = false;
       renderItems(); refresh();
     }
