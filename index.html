@@ -1045,6 +1045,7 @@ async function runQueue() {
     const lookupKey = itemProductKey(it);
     try {
       const result = await lookup(parseUrl(it.url), msg => {
+        if (itemProductKey(it) !== lookupKey) return;
         it.progress = msg;
         const el = document.querySelector(`.item[data-id="${it.id}"] .item-status span:last-child`);
         if (el) el.textContent = msg;
