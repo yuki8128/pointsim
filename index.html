@@ -182,6 +182,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
 .item-status .err { color: var(--warn); }
 .item-status a { color: var(--accent); }
 .item-title { font-weight: 700; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.item-title .sub { color: var(--muted); font-size: 12px; font-weight: 500; }
 .item-title a { color: inherit; text-decoration: none; }
 .item-title a:hover { text-decoration: underline; }
 .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -370,10 +371,12 @@ function parseUrl(u) {
   try { url = new URL(u); } catch (e) { return { url: u, shop: "", code: "" }; }
   const host = url.hostname;
   const parts = url.pathname.split("/").filter(Boolean);
-  if (/(^|\.)item\.rakuten\.co\.jp$/.test(host) && parts.length >= 1) return { url: u, shop: parts[0], code: parts[1] || "", ichiba: true };
+  const variantId = url.searchParams.get("variantId") || "";
+  const withVariant = x => variantId ? { ...x, variantId } : x;
+  if (/(^|\.)item\.rakuten\.co\.jp$/.test(host) && parts.length >= 1) return withVariant({ url: u, shop: parts[0], code: parts[1] || "", ichiba: true });
   if (host === "biccamera.rakuten.co.jp" && /^https?:$/.test(url.protocol)) {
     const item = url.pathname.match(/^\/item\/([^/]+)\/?$/);
-    if (item) return { url: u, shop: "biccamera", code: item[1], ichiba: true };
+    if (item) return withVariant({ url: u, shop: "biccamera", code: item[1], ichiba: true });
   }
   if (/books\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "楽天ブックス", code: parts.join("/") };
   if (/24\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "Rakuten24", code: parts.join("/") };
@@ -555,8 +558,9 @@ function itemHtml(it) {
   const p = it.url ? parseUrl(it.url) : null;
   const safeHref = it.url && /^https?:\/\//.test(it.url) ? esc(it.url) : "";
   const link = it.itemUrl && /^https:\/\//.test(it.itemUrl) ? esc(it.itemUrl) : safeHref;
+  const variant = it.variantLabel ? ` <span class="sub">${esc(it.variantLabel)}</span>` : "";
   return `<div class="item" data-id="${it.id}">
-    ${it.title ? `<div class="item-title" id="title-${it.id}">${link ? `<a href="${link}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>` : ""}
+    ${it.title ? `<div class="item-title" id="title-${it.id}">${link ? `<a href="${link}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}${variant}</div>` : ""}
     <div class="item-bar">
       <label class="item-toggle">
         <span class="switch"><input type="checkbox" role="switch" id="inc-${it.id}" data-k="included" aria-labelledby="include-${it.id} ${it.title ? "title" : "n"}-${it.id}"${isIncluded(it) ? " checked" : ""}><i></i></span>
@@ -770,7 +774,7 @@ async function runQueue() {
   $("fetchMsg").textContent = "";
 }
 const SHOP_SCAN_PAGES = 10; // 30件×10ページ＝300商品まで。毎秒1件の制限があるので最大10秒ほどかかる
-async function lookup(p, onProgress) {
+async function lookupApiHit(p, onProgress) {
   // APIの itemCode は「ショップ:数字の商品ID」で、URLの商品管理番号とは別物。どちらも itemUrl で照合する
   const match = list => (list || []).find(x => {
     const item = parseUrl(x.itemUrl);
@@ -801,15 +805,98 @@ async function lookup(p, onProgress) {
   }
   const e = new Error("not found"); e.notFound = true; throw e;
 }
+
+function itemPageProxyUrl(u) {
+  const proxy = CFG.itemPageProxy || "";
+  if (!proxy) return "";
+  if (typeof proxy === "function") return proxy(u);
+  return proxy.includes("{url}") ? proxy.replace("{url}", encodeURIComponent(u)) : proxy + encodeURIComponent(u);
+}
+
+function decodeItemPage(buffer, contentType) {
+  const bytes = new Uint8Array(buffer);
+  const head = Array.from(bytes.slice(0, 2048), b => b < 128 ? String.fromCharCode(b) : " ").join("");
+  const charset = ((contentType || "").match(/charset=([\w-]+)/i)?.[1] || head.match(/charset=["']?([\w-]+)/i)?.[1] || "euc-jp").toLowerCase();
+  try { return new TextDecoder(charset).decode(bytes); }
+  catch (e) { return new TextDecoder("utf-8").decode(bytes); }
+}
+
+function extractSkuVariant(html, variantId) {
+  const m = html.match(/<script[^>]*id=["']item-page-app-data["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!m) return null;
+  let data;
+  try { data = JSON.parse(m[1]); }
+  catch (e) { return null; }
+  const info = data?.newApi?.itemInfoSku || data?.api?.data?.itemInfoSku || data?.api?.itemInfoSku;
+  const sku = (info?.sku || []).find(x => x.variantId === variantId && !x.hidden);
+  if (!sku) return null;
+  const purchase = (info?.purchaseInfo?.sku || []).find(x => x.variantId === variantId);
+  const quantity = purchase?.newPurchaseSku?.quantity;
+  const price = Number(sku.taxIncludedPrice);
+  return {
+    variantId,
+    label: (sku.selectorValues || []).join(" / "),
+    price: Number.isFinite(price) ? price : null,
+    taxRate: Number(info.payment?.taxRate) || 0,
+    availability: quantity === 0 ? 0 : quantity > 0 ? 1 : undefined,
+    postageFlag: sku.shipping?.postageIncluded === false ? 1 : sku.shipping?.postageIncluded === true ? 0 : undefined,
+  };
+}
+
+async function fetchSkuVariant(p) {
+  const endpoint = itemPageProxyUrl(p.url);
+  if (!endpoint) return { reason: "no_proxy" };
+  const res = await fetch(endpoint);
+  if (!res.ok) return { reason: "http_" + res.status };
+  const html = decodeItemPage(await res.arrayBuffer(), res.headers?.get?.("content-type") || "");
+  const sku = extractSkuVariant(html, p.variantId);
+  return sku ? { sku } : { reason: "not_found" };
+}
+
+async function lookup(p, onProgress) {
+  const hit = await lookupApiHit(p, onProgress);
+  if (!p.variantId) return hit;
+  if (onProgress) onProgress("種類別の価格を商品ページから確認しています…");
+  let result;
+  try { result = await fetchSkuVariant(p); }
+  catch (e) { result = { reason: "fetch_failed" }; }
+  const sku = result?.sku;
+  if (sku && Number.isFinite(sku.price)) {
+    return {
+      ...hit,
+      itemPrice: sku.price,
+      taxFlag: 0,
+      availability: sku.availability ?? hit.availability,
+      postageFlag: sku.postageFlag ?? hit.postageFlag,
+      variantId: p.variantId,
+      variantLabel: sku.label,
+      variantTaxRate: sku.taxRate,
+    };
+  }
+  return { ...hit, variantId: p.variantId, variantPriceMissing: result?.reason || "not_found" };
+}
+
 function applyItem(it, x) {
   it.title = x.itemName || "";
   if (!it.name) it.name = "";
   it.itemUrl = x.itemUrl || "";
+  if (x.variantId && it.itemUrl) {
+    try {
+      const u = new URL(it.itemUrl);
+      u.searchParams.set("variantId", x.variantId);
+      it.itemUrl = u.toString();
+    } catch (e) {}
+  }
   it.shop = x.shopCode || it.shop;
   it.shopName = x.shopName || "";
-  const base = +x.itemPrice || 0;
-  it.price = x.taxFlag === 1 ? Math.round(base * (100 + (+it.tax || 10)) / 100) : base;
-  it.pointsUsed = pointsUsedOf(it);
+  it.variantId = x.variantId || "";
+  it.variantLabel = x.variantLabel || "";
+  if (+x.variantTaxRate) it.tax = Math.round(+x.variantTaxRate * 100);
+  if (!x.variantPriceMissing) {
+    const base = +x.itemPrice || 0;
+    it.price = x.taxFlag === 1 ? Math.round(base * (100 + (+it.tax || 10)) / 100) : base;
+    it.pointsUsed = pointsUsedOf(it);
+  }
   it.apiRate = +x.pointRate || 1;
   it.shopUp = it.apiRate - 1; // APIの pointRate は通常分1倍を含む合計（「9倍UP」なら10）
   it.ptEnd = x.pointRateEndTime || "";
@@ -817,6 +904,13 @@ function applyItem(it, x) {
   it.postageFlag = x.postageFlag;
   const d = new Date();
   it.fetchedAt = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (x.variantPriceMissing) {
+    it.status = "err"; it.progress = "";
+    it.errMsg = x.variantPriceMissing === "no_proxy"
+      ? "URLの variantId で選ばれた種類別の価格は、商品検索APIでは取得できません。config.js に itemPageProxy を設定するか、価格を手で入力してください。"
+      : "variantId に対応する種類別の価格を商品ページから読み取れませんでした。価格を手で入力してください。";
+    return;
+  }
   it.status = "ok"; it.errMsg = ""; it.progress = "";
 }
 
