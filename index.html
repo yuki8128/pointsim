@@ -804,14 +804,10 @@ function migrateShopCoupon(it, previousShop) {
   delete state.shopCoupons[previousShop];
 }
 
-function rememberShopEditStart(el, shop) {
-  if (el.dataset.editStartShop === undefined) el.dataset.editStartShop = shop;
-}
-
-function finishShopEdit(it, el) {
-  const previousShop = el.dataset.editStartShop;
-  if (it && previousShop !== undefined) migrateShopCoupon(it, previousShop);
-  delete el.dataset.editStartShop;
+function commitShopEdit(it, shop) {
+  const previousShop = (it.shop || "").trim();
+  it.shop = shop;
+  migrateShopCoupon(it, previousShop);
 }
 
 function pruneShopCoupons() {
@@ -1067,9 +1063,7 @@ $("items").addEventListener("input", e => {
   const el = e.target, row = el.closest(".item"); if (!row || !el.dataset.k) return;
   const it = state.items.find(x => x.id === row.dataset.id); if (!it) return;
   const k = el.dataset.k;
-  const previousShop = k === "shop" ? (it.shop || "").trim() : "";
-  if (k === "shop") rememberShopEditStart(el, previousShop);
-  it[k] = el.type === "checkbox" ? el.checked : el.value;
+  if (k !== "shop") it[k] = el.type === "checkbox" ? el.checked : el.value;
   if (k === "pointsUsed") it.pointsUsed = requestedPointsUsedOf(it);
   if (k === "coupon" || k === "couponType") it.coupon = couponInputOf(it);
   if (k === "pointsUsed" || k === "coupon" || k === "couponType" || k === "price" || k === "qty") updateItemPayment(it);
@@ -1097,8 +1091,7 @@ $("items").addEventListener("change", e => {
   }
   if (k === "shop") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
-    finishShopEdit(it, e.target);
-    refresh();
+    if (it) { commitShopEdit(it, e.target.value); refresh(); }
   }
   if (k === "url") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);

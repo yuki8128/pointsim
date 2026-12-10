@@ -7,7 +7,7 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function openCart(saved) {
-  return runInNewContext(script + "\n;({ state, calc, rememberShopEditStart, finishShopEdit })", {
+  return runInNewContext(script + "\n;({ state, calc })", {
     URL, window: {},
     localStorage: { getItem: () => JSON.stringify(saved) },
     document: {
@@ -142,23 +142,6 @@ test("税抜対象額がゼロでも税込請求分のカード通常ポイン�
   assert.equal(p.pts, 10);
   assert.equal(p.net, 990);
   assert.equal(Object.values(r.perItem).reduce((sum, it) => sum + it.pts, 0), r.total);
-});
-
-
-test("空欄を経由したショップ名の書き直しでも店内クーポンを引き継ぐ", () => {
-  const { state, rememberShopEditStart, finishShopEdit } = openCart({
-    items: [item(1100)],
-    shopCoupons: { "shop-a": { coupon: 500, couponType: "yen" } },
-  });
-  const input = { dataset: {} };
-  rememberShopEditStart(input, "shop-a");
-  state.items[0].shop = "";
-  rememberShopEditStart(input, "");
-  state.items[0].shop = "shop-b";
-  finishShopEdit(state.items[0], input);
-  assert.equal(state.shopCoupons["shop-b"].coupon, 500);
-  assert.equal(state.shopCoupons["shop-a"], undefined);
-  assert.equal(input.dataset.editStartShop, undefined);
 });
 
 test("税抜対象額がゼロでも買いまわり増分を税込残額へ配分する", () => {
