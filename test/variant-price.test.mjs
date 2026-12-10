@@ -54,6 +54,7 @@ function openInputApp(saved) {
       getItem: () => stored,
       setItem: (key, value) => { stored = value; },
     },
+    requestAnimationFrame: fn => fn(),
     document: {
       activeElement: null,
       getElementById: element,
@@ -468,6 +469,24 @@ test("URLなしの保存済み手入力商品に初めてSKU URLを設定して�
   const url = itemInput(element, it, "url", "url");
   url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   input({ target: url });
+  assert.equal(it.priceKey, "");
+  elements.get("items").listeners.change[0]({ target: url });
+  assert.equal(it.priceKey, app.itemProductKey(it));
+  assert.equal(app.inclOf(it), 3880);
+});
+
+test("URLなしの商品にスキームなしのURLを入れて補正しても確定時に価格を使う", () => {
+  const { app, elements, element } = openInputApp({
+    items: [{ url: "", shop: "", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  const input = elements.get("items").listeners.input[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  url.value = "https://" + url.value;
+  input({ target: url });
+  elements.get("items").listeners.change[0]({ target: url });
   assert.equal(it.priceKey, app.itemProductKey(it));
   assert.equal(app.inclOf(it), 3880);
 });
@@ -482,6 +501,7 @@ test("キーを作れない既存URLからSKU URLへ差し替えても旧価格�
   const url = itemInput(element, it, "url", "url");
   url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   input({ target: url });
+  elements.get("items").listeners.change[0]({ target: url });
   assert.equal(it.priceKey, "");
   assert.equal(app.inclOf(it), 0);
 
