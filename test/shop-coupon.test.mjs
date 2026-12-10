@@ -160,3 +160,18 @@ test("空欄を経由したショップ名の書き直しでも店内クーポ�
   assert.equal(state.shopCoupons["shop-a"], undefined);
   assert.equal(input.dataset.editStartShop, undefined);
 });
+
+test("税抜対象額がゼロでも買いまわり増分を税込残額へ配分する", () => {
+  const { state, calc } = openCart({
+    items: [item(11000, { coupon: 10000 })],
+    priorShops: 1,
+    priorEx: 3300,
+  });
+  const r = calc(state);
+  const p = r.perItem[state.items[0].id];
+  assert.equal(r.camp.pts, 33);
+  assert.equal(p.ex, 0);
+  assert.equal(p.incl, 1000);
+  assert.equal(p.pts, 43);
+  assert.equal(Object.values(r.perItem).reduce((sum, it) => sum + it.pts, 0), r.total);
+});

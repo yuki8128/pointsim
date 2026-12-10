@@ -466,7 +466,6 @@ function allocateShopCoupon(total, items) {
   return shares;
 }
 
-// 商品クーポンで使い切れなかった店内クーポンは、残額のある商品へ同じ比率で再配分する。
 function allocateShopCouponAfterItemCoupons(total, items) {
   const shares = allocateShopCoupon(total, items);
   const rooms = Object.fromEntries(items.map(it => [it.id, Math.max(0, inclOf(it) - couponOf(it))]));
@@ -538,7 +537,9 @@ function splitPoints(points, weights) {
 
 function allocate(items, points, basis) {
   if (!points) return;
-  const shares = splitPoints(points, items.map(it => rewardBasis(it, basis)));
+  const weights = items.map(it => rewardBasis(it, basis));
+  const hasBasis = weights.reduce((sum, weight) => sum + weight, 0) > 0;
+  const shares = splitPoints(points, hasBasis ? weights : items.map(it => it.incl));
   items.forEach((it, i) => { it.pts += shares[i]; });
 }
 
