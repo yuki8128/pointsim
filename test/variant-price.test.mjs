@@ -494,6 +494,30 @@ test("URLなしの商品にスキームなしのURLを入れて補正しても�
   assert.equal(app.inclOf(it), 3880);
 });
 
+test("不正なURLを確定してもURLなし印を保ち、再読み込み後の修正で価格を使う", () => {
+  const first = openInputApp({
+    items: [{ url: "", shop: "", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = first.app.state.items[0];
+  const input = first.elements.get("items").listeners.input[0];
+  const change = first.elements.get("items").listeners.change[0];
+  const url = itemInput(first.element, it, "url", "url");
+  url.value = "item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  change({ target: url });
+  assert.equal(it.priceKey, "__urlless__");
+
+  const second = openInputApp(first.saved());
+  const reloaded = second.app.state.items[0];
+  assert.equal(reloaded.priceKey, "__urlless__");
+  const fixed = itemInput(second.element, reloaded, "url", "url");
+  fixed.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  second.elements.get("items").listeners.input[0]({ target: fixed });
+  second.elements.get("items").listeners.change[0]({ target: fixed });
+  assert.equal(reloaded.priceKey, second.app.itemProductKey(reloaded));
+  assert.equal(second.app.inclOf(reloaded), 3880);
+});
+
 test("キーを作れない既存URLからSKU URLへ差し替えても旧価格を自動で引き継がない", () => {
   const { app, elements, element } = openInputApp({
     items: [{ url: "https://books.rakuten.co.jp/rb/123456/", shop: "楽天ブックス", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
