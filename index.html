@@ -411,6 +411,7 @@ function parseUrl(u) {
     const item = url.pathname.match(/^\/item\/([^/]+)\/?$/);
     if (item) return withVariant({ url: u, shop: "biccamera", code: item[1], ichiba: true });
   }
+  if (host === "brandavenue.rakuten.co.jp" && parts[0] === "item" && parts[1]) return { url: u, shop: "Rakuten Fashion", code: parts[1] };
   if (/books\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "楽天ブックス", code: parts.join("/") };
   if (/24\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "Rakuten24", code: parts.join("/") };
   if (/fashion\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "Rakuten Fashion", code: parts.join("/") };
@@ -427,7 +428,7 @@ function itemProductKey(it) {
 }
 
 function isKnownProductUrl(p) {
-  return !!(p && p.code && (p.ichiba || p.shop));
+  return !!(p && p.code && /^https?:\/\//i.test(p.url));
 }
 
 function isPriceUsable(it) {

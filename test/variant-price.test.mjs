@@ -518,6 +518,32 @@ test("不正なURLを確定してもURLなし印を保ち、再読み込み後�
   assert.equal(second.app.inclOf(reloaded), 3880);
 });
 
+test("brandavenueの商品URLを楽天ファッションとして解析する", () => {
+  const app = loadApp();
+  const parsed = app.parseUrl("https://brandavenue.rakuten.co.jp/item/NG2099/");
+  assert.equal(parsed.shop, "Rakuten Fashion");
+  assert.equal(parsed.code, "NG2099");
+});
+
+test("楽天ファッションのURLを確定するとURLなし印を外し、別SKUへ価格を引き継がない", () => {
+  const { app, elements, element } = openInputApp({
+    items: [{ url: "", shop: "", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  const input = elements.get("items").listeners.input[0];
+  const change = elements.get("items").listeners.change[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "https://brandavenue.rakuten.co.jp/item/NG2099/";
+  input({ target: url });
+  change({ target: url });
+  assert.equal(it.priceKey, "");
+
+  url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  change({ target: url });
+  assert.equal(app.inclOf(it), 0);
+});
+
 test("キーを作れない既存URLからSKU URLへ差し替えても旧価格を自動で引き継がない", () => {
   const { app, elements, element } = openInputApp({
     items: [{ url: "https://books.rakuten.co.jp/rb/123456/", shop: "楽天ブックス", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
