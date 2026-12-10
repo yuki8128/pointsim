@@ -370,6 +370,7 @@ function loadState() {
     s.items = (s.items || []).map(it => {
       const key = itemProductKey(it);
       const migrated = { ...it, priceKey: it.priceKey ?? key, id: newId(), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) };
+      if (+migrated.shopUp > 0 && migrated.shopUpSource !== "manual" && migrated.shopUpKey == null) migrated.shopUpKey = key;
       migrated.couponType = couponTypeOf(migrated);
       migrated.coupon = couponInputOf(migrated);
       migrated.pointsUsed = requestedPointsUsedOf(migrated);
@@ -418,6 +419,15 @@ function isPriceUsable(it) {
   return it.priceKey === current;
 }
 
+function shopUpRateOf(it) {
+  const rate = Math.max(0, +it.shopUp || 0);
+  if (!rate) return 0;
+  const current = itemProductKey(it);
+  if (it.shopUpSource === "auto") return it.shopUpKey === current ? rate : 0;
+  if (it.shopUpSource !== "manual" && it.shopUpKey && it.shopUpKey !== current) return 0;
+  return rate;
+}
+
 /* ---------- 計算（純関数） ---------- */
 function inclOf(it) {
   const price = isPriceUsable(it) ? +it.price || 0 : 0;
@@ -433,12 +443,13 @@ function couponInputOf(it) {
   const requested = Number(it.coupon);
   if (!Number.isFinite(requested)) return 0;
   if (couponTypeOf(it) === "percent") return Math.max(0, Math.min(100, requested));
-  return Math.max(0, Math.floor(Math.min(requested, inclOf(it))));
+  const input = Math.max(0, Math.floor(requested));
+  return isPriceUsable(it) ? Math.min(input, inclOf(it)) : input;
 }
 
 function couponOf(it) {
   const input = couponInputOf(it);
-  if (couponTypeOf(it) !== "percent") return input;
+  if (couponTypeOf(it) !== "percent") return Math.min(input, inclOf(it));
   const unit = Math.max(0, +it.price || 0), qty = Math.max(0, +it.qty || 0);
   const rateMillionths = Math.round(input * 10000);
   return Math.min(inclOf(it), Math.floor(unit * rateMillionths / 1000000) * qty);
@@ -465,9 +476,12 @@ function shopCouponAmountOf(entry, totalIncl) {
 
 function normalizeShopCoupons(items, raw) {
   const totals = new Map();
+  const unconfirmed = new Set();
   items.forEach(it => {
     const shop = (it.shop || "").trim();
-    if (shop) totals.set(shop, (totals.get(shop) || 0) + inclOf(it));
+    if (!shop) return;
+    totals.set(shop, (totals.get(shop) || 0) + inclOf(it));
+    if (!isPriceUsable(it)) unconfirmed.add(shop);
   });
   const normalized = {};
   Object.entries(raw || {}).forEach(([key, entry]) => {
@@ -475,7 +489,8 @@ function normalizeShopCoupons(items, raw) {
     if (!shop || !totals.has(shop)) return;
     const type = shopCouponTypeOf(entry);
     const withType = { coupon: entry?.coupon, couponType: type };
-    normalized[shop] = { couponType: type, coupon: shopCouponInputOf(withType, totals.get(shop) || 0) };
+    const cap = unconfirmed.has(shop) ? Number.MAX_SAFE_INTEGER : totals.get(shop) || 0;
+    normalized[shop] = { couponType: type, coupon: shopCouponInputOf(withType, cap) };
   });
   return normalized;
 }
@@ -533,7 +548,9 @@ function discountedExOf(it) {
 
 function requestedPointsUsedOf(it) {
   const requested = Number(it.pointsUsed);
-  return Number.isFinite(requested) ? Math.max(0, Math.floor(Math.min(requested, inclOf(it)))) : 0;
+  if (!Number.isFinite(requested)) return 0;
+  const input = Math.max(0, Math.floor(requested));
+  return isPriceUsable(it) ? Math.min(input, inclOf(it)) : input;
 }
 
 function pointsUsedAfterCoupon(it, coupon) {
@@ -609,7 +626,7 @@ function calc(s) {
       p.incl = Math.max(0, p.listIncl - p.coupon);
       p.ex = Math.max(0, p.listEx - p.coupon);
       p.used = pointsUsedAfterCoupon(it, p.coupon);
-      const shopPts = Math.floor(p.ex * Math.max(0, +it.shopUp || 0) / 100);
+      const shopPts = Math.floor(p.ex * shopUpRateOf(it) / 100);
       p.pts = s.ovOn ? 0 : shopPts;
       g.incl += p.incl; g.ex += p.ex; g.coupon += p.coupon; g.itemCoupon += p.itemCoupon; g.shopCoupon += p.shopCoupon; g.used += p.used; g.shopPts += shopPts;
     });
@@ -638,7 +655,7 @@ function calc(s) {
   s.spu.filter(r => r.on).forEach(r => lines.push({ ...ruleLine(r), group: "SPU" }));
 
   const shopPts = groups.reduce((a, g) => a + g.shopPts, 0);
-  const shopUpW = discountedEx ? includedItems.reduce((a, it) => a + perItem[it.id].ex * Math.max(0, +it.shopUp || 0), 0) / discountedEx : 0;
+  const shopUpW = discountedEx ? includedItems.reduce((a, it) => a + perItem[it.id].ex * shopUpRateOf(it), 0) / discountedEx : 0;
   if (shopPts > 0) lines.push({ label: "ショップUP", mult: shopUpW, pts: shopPts, raw: shopPts, group: "shop" });
 
   let camp = null;
@@ -730,12 +747,13 @@ function shopCouponHtml(shop, its, shopIndex) {
   const entry = state.shopCoupons?.[shop] || {};
   const type = shopCouponTypeOf(entry);
   const total = its.reduce((sum, it) => sum + inclOf(it), 0);
-  const value = shopCouponInputOf(entry, total);
+  const cap = its.some(it => !isPriceUsable(it)) ? Number.MAX_SAFE_INTEGER : total;
+  const value = shopCouponInputOf(entry, cap);
   const percent = type === "percent";
   const inputId = `shop-coupon-${shopIndex}`;
   return `<div class="shop-coupon">
     <div><label for="${inputId}">店内全商品クーポン</label><small>商品額の割合で按分</small></div>
-    <div class="coupon-input"><input type="number" inputmode="${percent ? "decimal" : "numeric"}" id="${inputId}" data-shop-coupon-input data-shop="${esc(shop)}" min="0" max="${percent ? 100 : Math.floor(total)}" step="${percent ? "0.1" : "1"}" value="${esc(value || "")}" placeholder="0"><select data-shop-coupon-type data-shop="${esc(shop)}" aria-label="${esc(shop)}の店内全商品クーポンの単位"><option value="yen"${percent ? "" : " selected"}>円引き</option><option value="percent"${percent ? " selected" : ""}>%OFF</option></select></div>
+    <div class="coupon-input"><input type="number" inputmode="${percent ? "decimal" : "numeric"}" id="${inputId}" data-shop-coupon-input data-shop="${esc(shop)}" min="0" max="${percent ? 100 : Math.floor(cap)}" step="${percent ? "0.1" : "1"}" value="${esc(value || "")}" placeholder="0"><select data-shop-coupon-type data-shop="${esc(shop)}" aria-label="${esc(shop)}の店内全商品クーポンの単位"><option value="yen"${percent ? "" : " selected"}>円引き</option><option value="percent"${percent ? " selected" : ""}>%OFF</option></select></div>
   </div>`;
 }
 
@@ -789,8 +807,9 @@ function updateItemPayment(it, payment) {
   $("due-" + it.id).value = yen(afterCoupon - used);
 }
 
-function shopCouponTotalInput(shop) {
-  return state.items.filter(it => (it.shop || "").trim() === shop).reduce((sum, it) => sum + inclOf(it), 0);
+function shopCouponStorageCap(shop) {
+  const items = state.items.filter(it => (it.shop || "").trim() === shop);
+  return items.some(it => !isPriceUsable(it)) ? Number.MAX_SAFE_INTEGER : items.reduce((sum, it) => sum + inclOf(it), 0);
 }
 
 function updateShopCouponInputs() {
@@ -801,9 +820,10 @@ function updateShopCouponInputs() {
     const entry = state.shopCoupons?.[shop] || {};
     const type = shopCouponTypeOf(entry);
     const percent = type === "percent";
-    const value = shopCouponInputOf(entry, shopCouponTotalInput(shop));
+    const cap = shopCouponStorageCap(shop);
+    const value = shopCouponInputOf(entry, cap);
     const typeInput = types.find(el => el.dataset.shop === shop);
-    input.max = percent ? 100 : Math.floor(shopCouponTotalInput(shop));
+    input.max = percent ? 100 : Math.floor(cap);
     input.step = percent ? "0.1" : "1";
     input.inputMode = percent ? "decimal" : "numeric";
     if (typeInput && typeInput.value !== type) typeInput.value = type;
@@ -820,7 +840,7 @@ function updateShopCoupon(el) {
   if ("shopCouponType" in el.dataset) entry.couponType = el.value;
   else entry.coupon = el.value;
   entry.couponType = shopCouponTypeOf(entry);
-  entry.coupon = shopCouponInputOf(entry, shopCouponTotalInput(shop));
+  entry.coupon = shopCouponInputOf(entry, shopCouponStorageCap(shop));
   state.sample = false;
   updateShopCouponInputs();
   refresh();
@@ -1013,19 +1033,23 @@ async function runQueue() {
     const id = queue.shift();
     const it = state.items.find(x => x.id === id);
     if (!it) continue;
+    const lookupKey = itemProductKey(it);
     try {
-      applyItem(it, await lookup(parseUrl(it.url), msg => {
+      const result = await lookup(parseUrl(it.url), msg => {
         it.progress = msg;
         const el = document.querySelector(`.item[data-id="${it.id}"] .item-status span:last-child`);
         if (el) el.textContent = msg;
-      }));
+      });
+      if (itemProductKey(it) === lookupKey) applyItem(it, result);
     }
     catch (e) {
-      it.status = "err"; it.progress = "";
-      it.errMsg = e.code === "too_many_requests" ? "アクセスが集中しています。少し待って「価格と倍率を取り直す」を押してください。"
-        : e.notFound ? "このURLから商品を特定できませんでした。販売終了か、商品数の多いショップ（300件を超える）の可能性があります。価格とショップUPを手で入力してください。"
-        : /REFERRER|NOT_ALLOWED/.test(e.code || "") ? "このページのドメインは楽天ウェブサービスに許可されていないため、自動取得できません。"
-        : "商品情報を取得できませんでした。価格とショップUPを手で入力してください。";
+      if (itemProductKey(it) === lookupKey) {
+        it.status = "err"; it.progress = "";
+        it.errMsg = e.code === "too_many_requests" ? "アクセスが集中しています。少し待って「価格と倍率を取り直す」を押してください。"
+          : e.notFound ? "このURLから商品を特定できませんでした。販売終了か、商品数の多いショップ（300件を超える）の可能性があります。価格とショップUPを手で入力してください。"
+          : /REFERRER|NOT_ALLOWED/.test(e.code || "") ? "このページのドメインは楽天ウェブサービスに許可されていないため、自動取得できません。"
+          : "商品情報を取得できませんでした。価格とショップUPを手で入力してください。";
+      }
     }
     renderItems(); refresh();
   }
@@ -1172,6 +1196,7 @@ function applyItem(it, x) {
   it.shopName = x.shopName || it.shopName || "";
   it.variantId = x.variantId || "";
   it.variantLabel = x.variantLabel || "";
+  const resultProductKey = x.productKey ?? itemProductKey(it);
   if (+x.variantTaxRate && it.taxSource !== "manual") {
     it.tax = Math.round(+x.variantTaxRate * 100);
     it.taxSource = "auto";
@@ -1182,7 +1207,7 @@ function applyItem(it, x) {
   if (!x.variantPriceMissing) {
     const base = +x.itemPrice || 0;
     it.price = x.taxFlag === 1 ? Math.round(base * (100 + (+it.tax || 10)) / 100) : base;
-    it.priceKey = x.productKey ?? itemProductKey(it);
+    it.priceKey = resultProductKey;
     it.priceSource = "auto";
     it.pointsUsed = requestedPointsUsedOf(it);
   }
@@ -1190,11 +1215,14 @@ function applyItem(it, x) {
     it.apiRate = +x.pointRate || 1;
     it.shopUp = it.apiRate - 1; // APIの pointRate は通常分1倍を含む合計（「9倍UP」なら10）
     it.shopUpSource = "auto";
+    it.shopUpKey = resultProductKey;
   } else {
     it.apiRate = undefined;
-    if (x.lookupMissing && it.shopUpSource === "auto") {
+    const rateApplies = it.shopUpKey && it.shopUpKey === resultProductKey;
+    if (x.lookupMissing && it.shopUpSource !== "manual" && !rateApplies) {
       it.shopUp = 0;
       it.shopUpSource = "";
+      it.shopUpKey = "";
     }
   }
   it.ptEnd = x.pointRateEndTime || "";
@@ -1241,7 +1269,7 @@ $("items").addEventListener("input", e => {
     it.priceKey = itemProductKey(it);
   }
   if (k === "tax") it.taxSource = "manual";
-  if (k === "shopUp") it.shopUpSource = "manual";
+  if (k === "shopUp") { it.shopUpSource = "manual"; it.shopUpKey = ""; }
   if (k === "pointsUsed") it.pointsUsed = requestedPointsUsedOf(it);
   if (k === "coupon" || k === "couponType") it.coupon = couponInputOf(it);
   if (k === "pointsUsed" || k === "coupon" || k === "couponType" || k === "price" || k === "qty") updateItemPayment(it);
@@ -1249,12 +1277,20 @@ $("items").addEventListener("input", e => {
   if (k === "url") {
     const newKey = itemProductKey(it);
     if (it.priceKey == null && oldKey) it.priceKey = oldKey;
-    else if (!oldKey && it.priceKey === "" && newKey) it.priceKey = newKey;
+    else if (!oldKey && it.priceKey === "" && newKey && it.priceSource === "manual") it.priceKey = newKey;
     if (it.taxSource === "auto" && oldKey !== newKey) {
       it.tax = 10;
       it.taxSource = "";
       const taxInput = row.querySelector('[data-k="tax"]');
       if (taxInput) taxInput.value = "10";
+    }
+    if (it.shopUpSource !== "manual" && +it.shopUp > 0 && !it.shopUpKey && oldKey) it.shopUpKey = oldKey;
+    if (it.shopUpSource === "auto" && oldKey !== newKey) {
+      it.shopUp = 0;
+      it.shopUpSource = "";
+      it.shopUpKey = "";
+      const shopUpInput = row.querySelector('[data-k="shopUp"]');
+      if (shopUpInput) shopUpInput.value = "0";
     }
     const p = parseUrl(el.value);
     if (p && p.shop && (!it.shop || it._autoShop)) { it.shop = p.shop; it._autoShop = true; row.querySelector('[data-k="shop"]').value = p.shop; }

@@ -14,10 +14,11 @@ function loadApp(config = {}) {
     localStorage: { getItem: () => null },
     document: {
       getElementById: () => ({ style: {}, addEventListener() {} }),
+      querySelector: () => null,
       querySelectorAll: () => [],
     },
   };
-  runInNewContext(script, app);
+  runInNewContext(script + "\n;globalThis.__state = state", app);
   return app;
 }
 
@@ -225,4 +226,142 @@ test("保存済みの価格は読み込み時に現在の商品へ結び付け�
   assert.equal(app.inclOf(it), 2280);
   it.url = url10;
   assert.equal(app.inclOf(it), 0);
+});
+
+test("価格未確認のまま開き直してもクーポンと利用ポイントを保持する", () => {
+  const url10 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const saved = {
+    items: [{
+      url: url10,
+      shop: "example",
+      price: 2280,
+      qty: 1,
+      tax: 10,
+      pointsUsed: 500,
+      coupon: 300,
+      couponType: "yen",
+      priceKey: "example/12345#sku-5",
+    }],
+    shopCoupons: { example: { coupon: 200, couponType: "yen" } },
+  };
+  const app = runInNewContext(script + "\n;({ state, calc, itemProductKey })", {
+    URL,
+    window: {},
+    localStorage: { getItem: () => JSON.stringify(saved) },
+    document: {
+      getElementById: () => ({ style: {}, addEventListener() {} }),
+      querySelectorAll: () => [],
+    },
+  });
+  const it = app.state.items[0];
+  assert.equal(it.coupon, 300);
+  assert.equal(it.pointsUsed, 500);
+  assert.equal(app.state.shopCoupons.example.coupon, 200);
+  const unconfirmed = app.calc(app.state);
+  assert.equal(unconfirmed.cartIncl, 0);
+  assert.equal(unconfirmed.coupon, 0);
+  assert.equal(unconfirmed.used, 0);
+
+  it.price = 3880;
+  it.priceKey = app.itemProductKey(it);
+  it.priceSource = "manual";
+  const confirmed = app.calc(app.state);
+  assert.equal(confirmed.cartIncl, 3880);
+  assert.equal(confirmed.coupon, 500);
+  assert.equal(confirmed.used, 500);
+});
+
+test("SKU価格だけ取れたときは取得元不明の倍率を使わず手動倍率は残す", () => {
+  const app = loadApp();
+  const oldUrl = "https://item.rakuten.co.jp/shop-a/old-item/";
+  const url = "https://item.rakuten.co.jp/shop-b/12345/?variantId=sku-10";
+  const key = app.itemProductKey({ url });
+  const result = {
+    itemName: "SKU商品",
+    itemUrl: url,
+    shopCode: "shop-b",
+    itemPrice: 3880,
+    taxFlag: 0,
+    variantId: "sku-10",
+    variantTaxRate: 0.08,
+    productKey: key,
+    lookupMissing: "not_found",
+  };
+  const oldKey = app.itemProductKey({ url: oldUrl });
+
+  const unknown = { url, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpKey: oldKey };
+  app.applyItem(unknown, result);
+  assert.equal(unknown.shopUp, 0);
+  assert.equal(app.shopUpRateOf(unknown), 0);
+
+  const manual = { url, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpSource: "manual" };
+  app.applyItem(manual, { ...result });
+  assert.equal(manual.shopUp, 7);
+  assert.equal(app.shopUpRateOf(manual), 7);
+
+  const sameProductAuto = { url, price: "", qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpSource: "auto", shopUpKey: key };
+  app.applyItem(sameProductAuto, { ...result });
+  assert.equal(sameProductAuto.shopUp, 7);
+  assert.equal(app.shopUpRateOf(sameProductAuto), 7);
+
+  const oldProductAuto = { url, price: 3880, qty: 1, tax: 10, pointsUsed: 0, shopUp: 7, shopUpSource: "auto", shopUpKey: oldKey };
+  assert.equal(app.shopUpRateOf(oldProductAuto), 0);
+});
+
+test("取得中に種類を変えると変更前の結果を反映せず利用ポイントを保つ", async () => {
+  const app = loadApp({
+    applicationId: "app-id",
+    accessKey: "access-key",
+    itemPageProxy: "https://proxy.example/fetch?url={url}",
+  });
+  app.renderItems = () => {};
+  app.refresh = () => {};
+  const url5 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-5";
+  const url10 = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const it = {
+    id: "race-item",
+    url: url5,
+    price: 2000,
+    qty: 1,
+    tax: 10,
+    pointsUsed: 500,
+    coupon: 0,
+    couponType: "yen",
+    shopUp: 0,
+    priceKey: app.itemProductKey({ url: url5 }),
+    priceSource: "auto",
+  };
+  app.__state.items = [it];
+  app.callApi = async () => ({ Items: [{ ...hit }] });
+  const bytes = new TextEncoder().encode(pageHtml());
+  const response = () => ({
+    ok: true,
+    headers: { get: () => "text/html; charset=utf-8" },
+    arrayBuffer: async () => bytes.buffer,
+  });
+  const resolvers = [];
+  app.fetch = () => new Promise(resolve => resolvers.push(resolve));
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const waitFor = async condition => {
+    for (let i = 0; i < 50; i++) {
+      if (condition()) return;
+      await tick();
+    }
+    assert.ok(condition());
+  };
+
+  app.enqueue(it);
+  await waitFor(() => resolvers.length === 1);
+  it.url = url10;
+  app.enqueue(it);
+  resolvers[0](response());
+  await waitFor(() => resolvers.length === 2);
+  assert.equal(it.price, 2000);
+  assert.equal(it.pointsUsed, 500);
+
+  resolvers[1](response());
+  await waitFor(() => it.status === "ok");
+  assert.equal(it.price, 3880);
+  assert.equal(it.priceKey, app.itemProductKey({ url: url10 }));
+  assert.equal(it.pointsUsed, 500);
 });
