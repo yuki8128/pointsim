@@ -460,7 +460,7 @@ test("URLを消しても自動取得した変更前価格は使わず保存済�
 });
 
 test("URLなしの保存済み手入力商品に初めてSKU URLを設定しても価格を使う", () => {
-  const { app, elements, element } = openInputApp({
+  const { app, elements, element, saved } = openInputApp({
     items: [{ url: "", shop: "", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
   });
   const it = app.state.items[0];
@@ -469,7 +469,10 @@ test("URLなしの保存済み手入力商品に初めてSKU URLを設定して�
   const url = itemInput(element, it, "url", "url");
   url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   input({ target: url });
-  assert.equal(it.priceKey, "");
+  assert.equal(it.priceKey, "__urlless__");
+  const reopened = openInputApp(saved());
+  assert.equal(reopened.app.state.items[0].priceKey, reopened.app.itemProductKey(reopened.app.state.items[0]));
+  assert.equal(reopened.app.inclOf(reopened.app.state.items[0]), 3880);
   elements.get("items").listeners.change[0]({ target: url });
   assert.equal(it.priceKey, app.itemProductKey(it));
   assert.equal(app.inclOf(it), 3880);
@@ -532,7 +535,7 @@ test("取得情報付きの旧形式商品はURLを消すと再読み込み後�
   const button = { dataset: { usePrice: it.id }, closest: selector => selector === "[data-use-price]" ? button : null };
   click({ target: button });
   assert.equal(it.priceSource, "manual");
-  assert.equal(it.priceKey, "");
+  assert.equal(it.priceKey, "__urlless__");
   assert.equal(first.app.inclOf(it), 3880);
 });
 

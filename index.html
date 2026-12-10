@@ -290,6 +290,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
 
 <script>
 const STORE_KEY = "pointsim-v1";
+const PRODUCTLESS_PRICE_KEY = "__urlless__";
 // v1 は合計倍率 shopMul を保存していたので、読み込み時に +倍の shopUp に変換する
 const CFG = window.POINTSIM_CONFIG || {};
 const API_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20260701";
@@ -374,6 +375,8 @@ function loadState() {
       const noAutoEvidence = !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title;
       const sampleItem = (it.shop || "").startsWith("sample-");
       if (+it.price > 0 && it.priceSource == null && noAutoEvidence && !sampleItem) migrated.priceSource = "manual";
+      if (!(it.url || "").trim() && !migrated.priceKey) migrated.priceKey = PRODUCTLESS_PRICE_KEY;
+      if (migrated.priceKey === PRODUCTLESS_PRICE_KEY && key && migrated.priceSource === "manual") migrated.priceKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null && (it.shop || "").startsWith("sample-") && key) migrated.shopUpKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null) {
         if (noAutoEvidence) {
@@ -1263,20 +1266,17 @@ function regroupAfterEdit() {
   if (focusId) $(focusId)?.focus({ preventScroll: true });
 }
 
-const urlEditHadUrl = new Map();
-
 $("items").addEventListener("input", e => {
   const shopCouponEl = e.target.closest("[data-shop-coupon-input],[data-shop-coupon-type]");
   if (shopCouponEl) { updateShopCoupon(shopCouponEl); return; }
   const el = e.target, row = el.closest(".item"); if (!row || !el.dataset.k) return;
   const it = state.items.find(x => x.id === row.dataset.id); if (!it) return;
   const k = el.dataset.k;
-  if (k === "url" && !urlEditHadUrl.has(it.id)) urlEditHadUrl.set(it.id, !!(it.url || "").trim());
   const oldKey = k === "url" ? itemProductKey(it) : "";
   if (k !== "shop") it[k] = el.type === "checkbox" ? el.checked : el.value;
   if (k === "price") {
     it.priceSource = "manual";
-    it.priceKey = itemProductKey(it);
+    it.priceKey = itemProductKey(it) || ((it.url || "").trim() ? "" : PRODUCTLESS_PRICE_KEY);
   }
   if (k === "tax") it.taxSource = "manual";
   if (k === "shopUp") { it.shopUpSource = "manual"; it.shopUpKey = ""; }
@@ -1324,8 +1324,7 @@ $("items").addEventListener("change", e => {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
     if (it) {
       const newKey = itemProductKey(it);
-      if (urlEditHadUrl.get(it.id) === false && it.priceKey === "" && newKey && it.priceSource === "manual") it.priceKey = newKey;
-      urlEditHadUrl.delete(it.id);
+      if (it.priceKey === PRODUCTLESS_PRICE_KEY && newKey && it.priceSource === "manual") it.priceKey = newKey;
       it.title = ""; it.shopName = ""; it.status = ""; enqueue(it);
     }
   }
@@ -1345,7 +1344,7 @@ $("items").addEventListener("click", e => {
     const it = state.items.find(x => x.id === usePrice.dataset.usePrice);
     if (it) {
       it.priceSource = "manual";
-      it.priceKey = itemProductKey(it);
+      it.priceKey = itemProductKey(it) || ((it.url || "").trim() ? "" : PRODUCTLESS_PRICE_KEY);
       state.sample = false;
       renderItems(); refresh();
     }
