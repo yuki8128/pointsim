@@ -527,6 +527,17 @@ test("出所不明でも同じSKUの倍率は残し、種類変更後はショ�
   assert.equal(app.shopUpRateOf(it), 1);
 });
 
+test("保存済みサンプル行の倍率は再読み込みで手入力扱いにしない", () => {
+  const url = "https://item.rakuten.co.jp/sample-drink/water-2l-12/";
+  const { app } = openInputApp({
+    sample: true,
+    items: [{ url, shop: "sample-drink", price: 1680, qty: 2, tax: 8, pointsUsed: 0, coupon: 0, couponType: "yen", shopUp: 4 }],
+  });
+  const it = app.state.items[0];
+  assert.equal(it.shopUpSource, undefined);
+  assert.equal(it.shopUpKey, app.itemProductKey(it));
+});
+
 test("サンプル行を別商品に変えて開き直しても旧ショップ倍率は計算しない", () => {
   const first = openInputApp(null);
   const it = first.app.state.items.find(x => x.shop === "sample-drink");
