@@ -448,6 +448,14 @@ test("価格未確認のSKUでも利用ポイントを続けて入力できる",
   assert.equal(app.calc(app.state).used, 500);
 });
 
+test("URLを消しても自動取得した変更前価格は使わず手入力価格は残す", () => {
+  const app = loadApp();
+  const auto = { url: "", price: 3880, qty: 1, tax: 10, priceSource: "auto", priceKey: "example/12345#sku-10" };
+  const manual = { url: "", price: 3880, qty: 1, tax: 10, priceSource: "manual", priceKey: "example/12345#sku-10" };
+  assert.equal(app.inclOf(auto), 0);
+  assert.equal(app.inclOf(manual), 3880);
+});
+
 test("URLなしの保存済み手入力商品に初めてSKU URLを設定しても価格を使う", () => {
   const { app, elements, element } = openInputApp({
     items: [{ url: "", shop: "", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
