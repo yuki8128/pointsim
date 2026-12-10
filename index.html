@@ -274,7 +274,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
   <footer>
     <span>利用ポイントは1pt＝1円です。通常ポイント・ショップUP・買いまわりにはポイントで支払った分も含みます。</span>
     <span>同じショップの商品は1注文として計算します。楽天カード通常分は税込額から、カード特典分・楽天銀行＋楽天カード・5と0のつく日は税抜額から利用ポイントを引き、ショップごとに端数を切り捨てます。<a href="https://ichiba.faq.rakuten.net/detail/000031091" target="_blank" rel="noopener">楽天市場の計算例</a></span>
-    <span>商品ごとのクーポン値引きは、円引きでは個数分の合計額をそのまま、%OFFでは1個ごとの値引き額（1円未満切り捨て）×個数を、税込の支払額と税抜のポイント対象額から引いて計算します（<a href="https://ichiba.faq.rakuten.net/detail/000031164" target="_blank" rel="noopener">楽天市場のクーポン計算例</a>）。店内全商品対象クーポンは税込商品額の割合で按分し、1円未満の端数は価格の高い商品から1円ずつ割り振ります。%OFFの店内クーポンはショップ内の商品合計に率を掛けて1円未満を切り捨てます。クーポン適用後の金額が1,000円（税込）未満になったショップは買いまわりに数えません。送料無料クーポン、送料、クーポンの最低利用金額、月内にすでに使った上限枠は反映していません。実際の付与は楽天の判定に従います。キャンペーンの条件は<a href="https://event.rakuten.co.jp/campaign/point-up/everyday/point/" target="_blank" rel="noopener">SPUの公式ページ</a>などで確認してください。</span>
+    <span>商品ごとのクーポン値引きは、円引きでは個数分の合計額をそのまま、%OFFでは1個ごとの値引き額（1円未満切り捨て）×個数を、税込の支払額と税抜のポイント対象額から引いて計算します（<a href="https://ichiba.faq.rakuten.net/detail/000031164" target="_blank" rel="noopener">楽天市場のクーポン計算例</a>）。店内全商品対象クーポンは税込商品額の割合で按分し、1円未満の端数は価格の高い商品から1円ずつ割り振ります。商品指定クーポンで使い切れない分は、残額のある商品へ再配分します。%OFFの店内クーポンはショップ内の商品合計に率を掛けて1円未満を切り捨てます。クーポン適用後の金額が1,000円（税込）未満になったショップは買いまわりに数えません。送料無料クーポン、送料、クーポンの最低利用金額、月内にすでに使った上限枠は反映していません。実際の付与は楽天の判定に従います。キャンペーンの条件は<a href="https://event.rakuten.co.jp/campaign/point-up/everyday/point/" target="_blank" rel="noopener">SPUの公式ページ</a>などで確認してください。</span>
     <span>このツールは個人が制作・運営しているもので、楽天グループ株式会社とは関係ありません。計算結果によって生じた損害について制作者は責任を負いません。入力内容はお使いのブラウザ内にだけ保存され、外部のサーバーには送信しません（商品情報の取得で楽天ウェブサービスに商品コードを問い合わせる場合を除く）。</span>
     <span class="credit">
       <a href="https://www.rakuten.co.jp/" target="_blank" rel="noopener">楽天市場</a>
@@ -466,6 +466,34 @@ function allocateShopCoupon(total, items) {
   return shares;
 }
 
+// 商品クーポンで使い切れなかった店内クーポンは、残額のある商品へ同じ比率で再配分する。
+function allocateShopCouponAfterItemCoupons(total, items) {
+  const shares = allocateShopCoupon(total, items);
+  const rooms = Object.fromEntries(items.map(it => [it.id, Math.max(0, inclOf(it) - couponOf(it))]));
+  let excess = 0;
+  items.forEach(it => {
+    const accepted = Math.min(shares[it.id], rooms[it.id]);
+    excess += shares[it.id] - accepted;
+    shares[it.id] = accepted;
+    rooms[it.id] -= accepted;
+  });
+  while (excess > 0) {
+    const candidates = items.filter(it => rooms[it.id] > 0);
+    if (!candidates.length) break;
+    const extra = allocateShopCoupon(excess, candidates);
+    let nextExcess = excess;
+    candidates.forEach(it => {
+      const accepted = Math.min(extra[it.id] || 0, rooms[it.id]);
+      shares[it.id] += accepted;
+      rooms[it.id] -= accepted;
+      nextExcess -= accepted;
+    });
+    if (nextExcess === excess) break;
+    excess = nextExcess;
+  }
+  return shares;
+}
+
 function discountedInclOf(it) {
   return Math.max(0, inclOf(it) - couponOf(it));
 }
@@ -542,7 +570,7 @@ function calc(s) {
   groups.forEach(g => {
     const shop = (g.items[0]?.shop || "").trim();
     const shopAmount = shopCouponAmountOf(shop ? s.shopCoupons?.[shop] : null, g.listIncl);
-    const shopShares = allocateShopCoupon(shopAmount, g.items);
+    const shopShares = allocateShopCouponAfterItemCoupons(shopAmount, g.items);
     g.items.forEach(it => {
       const p = perItem[it.id];
       p.shopCoupon = shopShares[it.id] || 0;
@@ -569,8 +597,8 @@ function calc(s) {
     const raw = byShop.reduce((a, pts) => a + pts, 0);
     const cap = +r.cap || 0;
     const pts = cap > 0 ? Math.min(raw, cap) : raw;
-    // ポイント払いがあるときは、カード特典を各ショップ内のカード決済対象額に応じて配分する。
-    if (used && r.basis && pts && !s.ovOn) {
+    // カード決済に応じた特典は、各ショップ内の実際の決済対象額で商品へ配分する。
+    if (r.basis && pts && !s.ovOn) {
       const shares = splitPoints(pts, byShop);
       groups.forEach((g, i) => allocate(g.items.map(it => perItem[it.id]), shares[i], r.basis));
     }
@@ -773,6 +801,16 @@ function migrateShopCoupon(it, previousShop) {
   if (stillUsed) return;
   if (nextShop && !state.shopCoupons[nextShop]) state.shopCoupons[nextShop] = state.shopCoupons[previousShop];
   delete state.shopCoupons[previousShop];
+}
+
+function rememberShopEditStart(el, shop) {
+  if (el.dataset.editStartShop === undefined) el.dataset.editStartShop = shop;
+}
+
+function finishShopEdit(it, el) {
+  const previousShop = el.dataset.editStartShop;
+  if (it && previousShop !== undefined) migrateShopCoupon(it, previousShop);
+  delete el.dataset.editStartShop;
 }
 
 function pruneShopCoupons() {
@@ -1029,8 +1067,8 @@ $("items").addEventListener("input", e => {
   const it = state.items.find(x => x.id === row.dataset.id); if (!it) return;
   const k = el.dataset.k;
   const previousShop = k === "shop" ? (it.shop || "").trim() : "";
+  if (k === "shop") rememberShopEditStart(el, previousShop);
   it[k] = el.type === "checkbox" ? el.checked : el.value;
-  if (k === "shop") migrateShopCoupon(it, previousShop);
   if (k === "pointsUsed") it.pointsUsed = requestedPointsUsedOf(it);
   if (k === "coupon" || k === "couponType") it.coupon = couponInputOf(it);
   if (k === "pointsUsed" || k === "coupon" || k === "couponType" || k === "price" || k === "qty") updateItemPayment(it);
@@ -1055,6 +1093,11 @@ $("items").addEventListener("change", e => {
   if (k === "couponType") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
     if (it) { it.coupon = couponInputOf(it); updateItemPayment(it); refresh(); }
+  }
+  if (k === "shop") {
+    const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
+    finishShopEdit(it, e.target);
+    refresh();
   }
   if (k === "url") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);

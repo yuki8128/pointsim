@@ -7,7 +7,7 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function openCart(saved) {
-  return runInNewContext(script + "\n;({ state, calc })", {
+  return runInNewContext(script + "\n;({ state, calc, rememberShopEditStart, finishShopEdit })", {
     URL, window: {},
     localStorage: { getItem: () => JSON.stringify(saved) },
     document: {
@@ -113,4 +113,50 @@ test("店内クーポンを使っても手入力倍率では商品別ポイン�
   const itemPoints = Object.values(r.perItem).reduce((sum, p) => sum + p.pts, 0);
   assert.equal(itemPoints, r.total);
   assert.equal(r.total, 550);
+});
+
+test("商品クーポンで使い切れない店内クーポンは残額のある商品へ再配分する", () => {
+  const { state, calc } = openCart({
+    items: [item(1100, { coupon: 1000 }), item(2200)],
+    shopCoupons: { "shop-a": { coupon: 600, couponType: "yen" } },
+  });
+  const r = calc(state);
+  const [first, second] = state.items;
+  assert.equal(r.perItem[first.id].shopCoupon, 100);
+  assert.equal(r.perItem[second.id].shopCoupon, 500);
+  assert.equal(r.coupon, 1600);
+  assert.equal(r.discountedIncl, 1700);
+  assert.equal(r.payable, 1700);
+});
+
+test("税抜対象額がゼロでも税込請求分のカード通常ポイントを商品へ配分する", () => {
+  const { state, calc } = openCart({
+    items: [item(11000, { coupon: 10000 })],
+  });
+  const r = calc(state);
+  const p = r.perItem[state.items[0].id];
+  const cardLine = r.lines.find(line => line.label === "楽天カード（通常分）");
+  assert.equal(cardLine.pts, 10);
+  assert.equal(p.ex, 0);
+  assert.equal(p.incl, 1000);
+  assert.equal(p.pts, 10);
+  assert.equal(p.net, 990);
+  assert.equal(Object.values(r.perItem).reduce((sum, it) => sum + it.pts, 0), r.total);
+});
+
+
+test("空欄を経由したショップ名の書き直しでも店内クーポンを引き継ぐ", () => {
+  const { state, rememberShopEditStart, finishShopEdit } = openCart({
+    items: [item(1100)],
+    shopCoupons: { "shop-a": { coupon: 500, couponType: "yen" } },
+  });
+  const input = { dataset: {} };
+  rememberShopEditStart(input, "shop-a");
+  state.items[0].shop = "";
+  rememberShopEditStart(input, "");
+  state.items[0].shop = "shop-b";
+  finishShopEdit(state.items[0], input);
+  assert.equal(state.shopCoupons["shop-b"].coupon, 500);
+  assert.equal(state.shopCoupons["shop-a"], undefined);
+  assert.equal(input.dataset.editStartShop, undefined);
 });
