@@ -372,7 +372,8 @@ function loadState() {
       const key = itemProductKey(it);
       const migrated = { ...it, priceKey: it.priceKey ?? key, id: newId(), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) };
       const noAutoEvidence = !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title;
-      if (!it.url && +it.price > 0 && it.priceSource == null && noAutoEvidence) migrated.priceSource = "manual";
+      const sampleItem = (it.shop || "").startsWith("sample-");
+      if (+it.price > 0 && it.priceSource == null && noAutoEvidence && !sampleItem) migrated.priceSource = "manual";
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null && (it.shop || "").startsWith("sample-") && key) migrated.shopUpKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null) {
         if (noAutoEvidence) {
@@ -983,11 +984,11 @@ function refresh() { save(); renderSummary(); }
 
 /* ---------- 楽天ウェブサービス 商品検索API ---------- */
 function statusHtml(it) {
-  if (it.status === "loading") return `<span class="spin" aria-hidden="true"></span><span>${esc(it.progress || "商品情報を取得中…")}</span>`;
-  if (it.status === "err") return `<span class="err">${esc(it.errMsg)}</span>`;
   const stale = !isPriceUsable(it) && (+it.price || 0) > 0
-    ? '<span class="err">URL変更前の価格は計算に使っていません。価格を確認してください。</span>'
+    ? `<span class="err">URL変更前の価格は計算に使っていません。価格を確認してください。<button type="button" class="ghost" style="padding:1px 5px;font-size:11px" data-use-price="${it.id}">この価格を手入力として使う</button></span>`
     : "";
+  if (it.status === "loading") return `<span class="spin" aria-hidden="true"></span><span>${esc(it.progress || "商品情報を取得中…")}</span>`;
+  if (it.status === "err") return `<span class="err">${esc(it.errMsg)}</span>` + stale;
   if (it.status !== "ok") return stale;
   const bits = [];
   if (it.availability === 0) bits.push('<span class="err">在庫切れ</span>');
@@ -1332,6 +1333,17 @@ $("refetch").addEventListener("click", () => {
   renderItems(); refresh();
 });
 $("items").addEventListener("click", e => {
+  const usePrice = e.target.closest("[data-use-price]");
+  if (usePrice) {
+    const it = state.items.find(x => x.id === usePrice.dataset.usePrice);
+    if (it) {
+      it.priceSource = "manual";
+      it.priceKey = itemProductKey(it);
+      state.sample = false;
+      renderItems(); refresh();
+    }
+    return;
+  }
   const b = e.target.closest("[data-del]"); if (!b) return;
   state.items = state.items.filter(x => x.id !== b.dataset.del);
   pruneShopCoupons();

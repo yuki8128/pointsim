@@ -487,6 +487,26 @@ test("取得情報付きの旧形式商品はURLを消すと再読み込み後�
 
   const second = openInputApp(first.saved());
   assert.equal(second.app.inclOf(second.app.state.items[0]), 0);
+
+  const click = first.elements.get("items").listeners.click[0];
+  const button = { dataset: { usePrice: it.id }, closest: selector => selector === "[data-use-price]" ? button : null };
+  click({ target: button });
+  assert.equal(it.priceSource, "manual");
+  assert.equal(it.priceKey, "");
+  assert.equal(first.app.inclOf(it), 3880);
+});
+
+test("取得情報のない旧形式商品はURLがあっても価格を手入力として移行し、サンプルは手入力にしない", () => {
+  const normalUrl = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const sampleUrl = "https://item.rakuten.co.jp/sample-drink/water-2l-12/";
+  const { app } = openInputApp({
+    items: [
+      { url: normalUrl, shop: "example", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" },
+      { url: sampleUrl, shop: "sample-drink", price: 1680, qty: 1, tax: 8, pointsUsed: 0, coupon: 0, couponType: "yen" },
+    ],
+  });
+  assert.equal(app.state.items[0].priceSource, "manual");
+  assert.equal(app.state.items[1].priceSource, undefined);
 });
 
 test("旧形式の手入力倍率は移行で手入力として残り、SKU価格だけの再取得で消えない", () => {
