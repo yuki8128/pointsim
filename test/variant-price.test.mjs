@@ -536,15 +536,41 @@ test("楽天ファッションのURLを確定するとURLなし印を外し、�
   url.value = "https://brandavenue.rakuten.co.jp/item/NG2099/";
   input({ target: url });
   change({ target: url });
-  assert.equal(it.priceKey, "");
+  const fashionKey = app.itemProductKey(it);
+  assert.ok(fashionKey);
+  assert.equal(it.priceKey, fashionKey);
+  assert.equal(app.inclOf(it), 2800);
 
   url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   input({ target: url });
   change({ target: url });
+  assert.equal(it.priceKey, fashionKey);
   assert.equal(app.inclOf(it), 0);
 });
 
-test("キーを作れない既存URLからSKU URLへ差し替えても旧価格を自動で引き継がない", () => {
+test("楽天ファッションの商品を別商品に差し替えても旧価格を使わない", () => {
+  const { app, elements, element } = openInputApp({
+    items: [{ url: "", shop: "", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  const input = elements.get("items").listeners.input[0];
+  const change = elements.get("items").listeners.change[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "https://brandavenue.rakuten.co.jp/item/NG2099/";
+  input({ target: url });
+  change({ target: url });
+  const firstKey = app.itemProductKey(it);
+  assert.equal(it.priceKey, firstKey);
+
+  url.value = "https://brandavenue.rakuten.co.jp/item/AB1234/";
+  input({ target: url });
+  change({ target: url });
+  assert.notEqual(app.itemProductKey(it), firstKey);
+  assert.equal(it.priceKey, firstKey);
+  assert.equal(app.inclOf(it), 0);
+});
+
+test("別商品の既存URLからSKU URLへ差し替えても旧価格を自動で引き継がない", () => {
   const { app, elements, element } = openInputApp({
     items: [{ url: "https://books.rakuten.co.jp/rb/123456/", shop: "楽天ブックス", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
   });
@@ -555,7 +581,7 @@ test("キーを作れない既存URLからSKU URLへ差し替えても旧価格�
   url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   input({ target: url });
   elements.get("items").listeners.change[0]({ target: url });
-  assert.equal(it.priceKey, "");
+  assert.equal(it.priceKey, "楽天ブックス/rb/123456");
   assert.equal(app.inclOf(it), 0);
 
   const click = elements.get("items").listeners.click[0];
@@ -613,13 +639,15 @@ test("楽天ブックスのURLを確定するとURLなし印を外し、別SKU�
   url.value = "https://books.rakuten.co.jp/rb/123456/";
   input({ target: url });
   change({ target: url });
-  assert.equal(it.priceKey, "");
+  const booksKey = app.itemProductKey(it);
+  assert.ok(booksKey);
+  assert.equal(it.priceKey, booksKey);
   assert.equal(app.inclOf(it), 2800);
 
   url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
   input({ target: url });
   change({ target: url });
-  assert.equal(it.priceKey, "");
+  assert.equal(it.priceKey, booksKey);
   assert.equal(app.inclOf(it), 0);
 });
 

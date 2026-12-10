@@ -377,6 +377,7 @@ function loadState() {
       if (+it.price > 0 && it.priceSource == null && noAutoEvidence && !sampleItem) migrated.priceSource = "manual";
       if (!(it.url || "").trim() && !migrated.priceKey && migrated.priceSource === "manual") migrated.priceKey = PRODUCTLESS_PRICE_KEY;
       if (migrated.priceKey === PRODUCTLESS_PRICE_KEY && migrated.priceSource === "manual" && isKnownProductUrl(parseUrl(it.url))) migrated.priceKey = key;
+      if (!migrated.priceKey && key && migrated.priceSource === "manual") migrated.priceKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null && (it.shop || "").startsWith("sample-") && key) migrated.shopUpKey = key;
       if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null) {
         if (noAutoEvidence) {
@@ -419,8 +420,12 @@ function parseUrl(u) {
 }
 
 function productKeyOf(p) {
-  if (!p || !p.ichiba || !p.code) return "";
-  return `${p.shop}/${p.code}` + (p.variantId ? `#${p.variantId}` : "");
+  if (!p || !p.code || !/^https?:\/\//i.test(p.url || "")) return "";
+  if (p.ichiba) return `${p.shop}/${p.code}` + (p.variantId ? `#${p.variantId}` : "");
+  let host = "";
+  try { host = new URL(p.url).hostname; } catch (e) {}
+  const owner = p.shop || host;
+  return owner ? `${owner}/${p.code}` : "";
 }
 
 function itemProductKey(it) {
@@ -428,7 +433,7 @@ function itemProductKey(it) {
 }
 
 function isKnownProductUrl(p) {
-  return !!(p && p.code && /^https?:\/\//i.test(p.url));
+  return !!productKeyOf(p);
 }
 
 function isPriceUsable(it) {
