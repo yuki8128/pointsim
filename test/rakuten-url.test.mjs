@@ -22,7 +22,7 @@ const ichibaUrl = `https://item.rakuten.co.jp/biccamera/${jan}`;
 
 test("楽天ビックと楽天市場の同じ商品は、先頭の0を含めて同じショップ・商品番号になる", () => {
   for (const url of [bicUrl, ichibaUrl, `https://biccamera.rakuten.co.jp/item/${jan}#detail`]) {
-    assert.deepEqual({ ...app.parseUrl(url) }, { url, shop: "biccamera", code: jan, ichiba: true });
+    assert.deepEqual({ ...app.parseUrl(url) }, { url, shop: "biccamera", code: jan, ichiba: true, protocol: "https:" });
   }
   for (const url of [
     "https://biccamera.rakuten.co.jp/item/",

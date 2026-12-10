@@ -540,6 +540,41 @@ test("不正なURLの入力中に入れた価格もURL修正後に使う", () =>
   assert.equal(app.inclOf(it), 3880);
 });
 
+test("空の価格キーは再読み込みで現在の商品に埋めない", () => {
+  const url = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const { app, elements } = openInputApp({
+    items: [{ url, shop: "example", price: 2800, priceKey: "", priceSource: "manual", qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  assert.equal(it.priceKey, "");
+  assert.equal(app.inclOf(it), 0);
+
+  const click = elements.get("items").listeners.click[0];
+  const button = { dataset: { usePrice: it.id }, closest: selector => selector === "[data-use-price]" ? button : null };
+  click({ target: button });
+  assert.equal(it.priceKey, app.itemProductKey(it));
+  assert.equal(app.inclOf(it), 2800);
+});
+
+test("スラッシュが1本のURLでも別SKUの手入力価格を使わない", () => {
+  const firstUrl = "https://item.rakuten.co.jp/example/12345/?variantId=sku-5";
+  const { app, elements, element } = openInputApp({
+    items: [{ url: firstUrl, shop: "example", price: 2800, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  const firstKey = app.itemProductKey(it);
+  assert.equal(it.priceKey, firstKey);
+  const input = elements.get("items").listeners.input[0];
+  const change = elements.get("items").listeners.change[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "https:/item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  change({ target: url });
+  assert.equal(app.itemProductKey(it), "example/12345#sku-10");
+  assert.equal(it.priceKey, firstKey);
+  assert.equal(app.inclOf(it), 0);
+});
+
 test("brandavenueの商品URLを楽天ファッションとして解析する", () => {
   const app = loadApp();
   const parsed = app.parseUrl("https://brandavenue.rakuten.co.jp/item/NG2099/");
