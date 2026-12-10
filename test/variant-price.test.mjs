@@ -22,6 +22,57 @@ function loadApp(config = {}) {
   return app;
 }
 
+function openInputApp(saved) {
+  let stored = JSON.stringify(saved);
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        style: {},
+        dataset: {},
+        listeners: {},
+        value: "",
+        checked: false,
+        hidden: false,
+        innerHTML: "",
+        textContent: "",
+        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+        focus() {},
+        matches() { return false; },
+        contains() { return false; },
+        querySelector() { return null; },
+      });
+    }
+    return elements.get(id);
+  };
+  const app = runInNewContext(script + "\n;({ state, calc, inclOf, itemProductKey })", {
+    URL,
+    TextDecoder,
+    window: {},
+    localStorage: {
+      getItem: () => stored,
+      setItem: (key, value) => { stored = value; },
+    },
+    document: {
+      activeElement: null,
+      getElementById: element,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+  });
+  return { app, elements, element };
+}
+
+function itemInput(element, it, key, type = "text") {
+  const el = element(`${{ url: "u", price: "p", pointsUsed: "used" }[key]}-${it.id}`);
+  el.dataset.k = key;
+  el.type = type;
+  const row = { dataset: { id: it.id }, querySelector: () => ({ value: "" }) };
+  el.closest = selector => selector === ".item" ? row : null;
+  return el;
+}
+
 function pageHtml() {
   return `<html><body><script type="application/json" id="item-page-app-data">${JSON.stringify({
     shop: { shopName: "米の店" },
@@ -364,4 +415,41 @@ test("取得中に種類を変えると変更前の結果を反映せず利用�
   assert.equal(it.price, 3880);
   assert.equal(it.priceKey, app.itemProductKey({ url: url10 }));
   assert.equal(it.pointsUsed, 500);
+});
+
+test("価格未確認のSKUでも利用ポイントを続けて入力できる", () => {
+  const url = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const { app, elements, element } = openInputApp({
+    items: [{ url, shop: "example", price: "", qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen", priceKey: "__unconfirmed__" }],
+  });
+  const it = app.state.items[0];
+  const input = elements.get("items").listeners.input[0];
+  const used = itemInput(element, it, "pointsUsed", "number");
+  for (const digit of ["5", "0", "0"]) {
+    used.value = String(used.value || "") + digit;
+    input({ target: used });
+  }
+  assert.equal(it.pointsUsed, 500);
+  assert.equal(+used.value, 500);
+
+  const price = itemInput(element, it, "price", "number");
+  price.value = "3000";
+  input({ target: price });
+  assert.equal(it.priceSource, "manual");
+  assert.equal(it.pointsUsed, 500);
+  assert.equal(app.calc(app.state).used, 500);
+});
+
+test("URLなしの保存済み手入力商品に初めてSKU URLを設定しても価格を使う", () => {
+  const { app, elements, element } = openInputApp({
+    items: [{ url: "", shop: "", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
+  });
+  const it = app.state.items[0];
+  assert.equal(it.priceSource, "manual");
+  const input = elements.get("items").listeners.input[0];
+  const url = itemInput(element, it, "url", "url");
+  url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  assert.equal(it.priceKey, app.itemProductKey(it));
+  assert.equal(app.inclOf(it), 3880);
 });

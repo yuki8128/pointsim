@@ -370,6 +370,7 @@ function loadState() {
     s.items = (s.items || []).map(it => {
       const key = itemProductKey(it);
       const migrated = { ...it, priceKey: it.priceKey ?? key, id: newId(), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) };
+      if (!it.url && +it.price > 0 && it.priceSource == null && !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title) migrated.priceSource = "manual";
       if (+migrated.shopUp > 0 && migrated.shopUpSource !== "manual" && migrated.shopUpKey == null) migrated.shopUpKey = key;
       migrated.couponType = couponTypeOf(migrated);
       migrated.coupon = couponInputOf(migrated);
@@ -801,9 +802,11 @@ function updateItemPayment(it, payment) {
   couponInput.step = percent ? "0.1" : "1";
   couponInput.inputMode = percent ? "decimal" : "numeric";
   if (+couponInput.value !== couponValue) couponInput.value = couponValue || "";
+  const unconfirmed = !isPriceUsable(it);
+  const shownUsed = unconfirmed ? requestedPointsUsedOf(it) : used;
   const input = $("used-" + it.id);
-  input.max = Math.floor(afterCoupon);
-  if (+input.value !== used) input.value = used || "";
+  input.max = unconfirmed ? Number.MAX_SAFE_INTEGER : Math.floor(afterCoupon);
+  if (+input.value !== shownUsed) input.value = shownUsed || "";
   $("due-" + it.id).value = yen(afterCoupon - used);
 }
 
@@ -1218,8 +1221,8 @@ function applyItem(it, x) {
     it.shopUpKey = resultProductKey;
   } else {
     it.apiRate = undefined;
-    const rateApplies = it.shopUpKey && it.shopUpKey === resultProductKey;
-    if (x.lookupMissing && it.shopUpSource !== "manual" && !rateApplies) {
+    const autoApplies = it.shopUpSource === "auto" && it.shopUpKey === resultProductKey;
+    if (x.lookupMissing && it.shopUpSource !== "manual" && !autoApplies) {
       it.shopUp = 0;
       it.shopUpSource = "";
       it.shopUpKey = "";
@@ -1285,13 +1288,6 @@ $("items").addEventListener("input", e => {
       if (taxInput) taxInput.value = "10";
     }
     if (it.shopUpSource !== "manual" && +it.shopUp > 0 && !it.shopUpKey && oldKey) it.shopUpKey = oldKey;
-    if (it.shopUpSource === "auto" && oldKey !== newKey) {
-      it.shopUp = 0;
-      it.shopUpSource = "";
-      it.shopUpKey = "";
-      const shopUpInput = row.querySelector('[data-k="shopUp"]');
-      if (shopUpInput) shopUpInput.value = "0";
-    }
     const p = parseUrl(el.value);
     if (p && p.shop && (!it.shop || it._autoShop)) { it.shop = p.shop; it._autoShop = true; row.querySelector('[data-k="shop"]').value = p.shop; }
   }
