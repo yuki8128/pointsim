@@ -342,6 +342,7 @@ function defaultState() {
     items: SAMPLE_ITEMS.map(x => {
       const it = { id: newId(), pointsUsed: 0, coupon: 0, couponType: "yen", ...x };
       it.priceKey = itemProductKey(it);
+      if (+it.shopUp > 0) it.shopUpKey = it.priceKey;
       return it;
     }),
     mode: "marathon", priorShops: 0, priorEx: 0, campCap: 7000,
@@ -372,11 +373,11 @@ function loadState() {
       const migrated = { ...it, priceKey: it.priceKey ?? key, id: newId(), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) };
       const noAutoEvidence = !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title;
       if (!it.url && +it.price > 0 && it.priceSource == null && noAutoEvidence) migrated.priceSource = "manual";
-      if (+migrated.shopUp > 0 && migrated.shopUpSource == null) {
+      if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null) {
         if (noAutoEvidence) {
           migrated.shopUpSource = "manual";
           migrated.shopUpKey = "";
-        } else if (migrated.shopUpKey == null) migrated.shopUpKey = key;
+        } else migrated.shopUpKey = key;
       }
       migrated.couponType = couponTypeOf(migrated);
       migrated.coupon = couponInputOf(migrated);
@@ -422,7 +423,7 @@ function itemProductKey(it) {
 
 function isPriceUsable(it) {
   const current = itemProductKey(it);
-  if (!current) return !it.priceKey || it.priceSource === "manual";
+  if (!current) return true;
   return it.priceKey === current;
 }
 

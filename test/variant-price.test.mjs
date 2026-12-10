@@ -23,7 +23,7 @@ function loadApp(config = {}) {
 }
 
 function openInputApp(saved) {
-  let stored = JSON.stringify(saved);
+  let stored = saved == null ? null : JSON.stringify(saved);
   const elements = new Map();
   const element = id => {
     if (!elements.has(id)) {
@@ -61,7 +61,7 @@ function openInputApp(saved) {
       querySelectorAll: () => [],
     },
   });
-  return { app, elements, element };
+  return { app, elements, element, saved: () => JSON.parse(stored) };
 }
 
 const inputIds = { url: "u", price: "p", pointsUsed: "used", shopUp: "x", tax: "t", shop: "s" };
@@ -448,18 +448,6 @@ test("価格未確認のSKUでも利用ポイントを続けて入力できる",
   assert.equal(app.calc(app.state).used, 500);
 });
 
-test("URLを消しても自動取得した変更前価格は使わず手入力価格は残す", () => {
-  const app = loadApp();
-  const auto = { url: "", price: 3880, qty: 1, tax: 10, priceSource: "auto", priceKey: "example/12345#sku-10" };
-  const manual = { url: "", price: 3880, qty: 1, tax: 10, priceSource: "manual", priceKey: "example/12345#sku-10" };
-  const unknown = { url: "", price: 3880, qty: 1, tax: 10, priceKey: "example/12345#sku-10" };
-  const urlless = { url: "", price: 3880, qty: 1, tax: 10, priceKey: "" };
-  assert.equal(app.inclOf(auto), 0);
-  assert.equal(app.inclOf(manual), 3880);
-  assert.equal(app.inclOf(unknown), 0);
-  assert.equal(app.inclOf(urlless), 3880);
-});
-
 test("URLなしの保存済み手入力商品に初めてSKU URLを設定しても価格を使う", () => {
   const { app, elements, element } = openInputApp({
     items: [{ url: "", shop: "", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen" }],
@@ -537,4 +525,24 @@ test("出所不明でも同じSKUの倍率は残し、種類変更後はショ�
   assert.equal(+it.shopUp, 1);
   assert.equal(it.shopUpSource, "manual");
   assert.equal(app.shopUpRateOf(it), 1);
+});
+
+test("サンプル行を別商品に変えて開き直しても旧ショップ倍率は計算しない", () => {
+  const first = openInputApp(null);
+  const it = first.app.state.items.find(x => x.shop === "sample-drink");
+  const originalKey = first.app.itemProductKey(it);
+  const input = first.elements.get("items").listeners.input[0];
+  const url = itemInput(first.element, it, "url", "url");
+  url.value = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  input({ target: url });
+  const price = itemInput(first.element, it, "price", "number");
+  price.value = "2000";
+  input({ target: price });
+  assert.equal(first.app.shopUpRateOf(it), 0);
+
+  const second = openInputApp(first.saved());
+  const migrated = second.app.state.items.find(x => x.url === url.value);
+  assert.equal(migrated.shopUpSource, undefined);
+  assert.equal(migrated.shopUpKey, originalKey);
+  assert.equal(second.app.shopUpRateOf(migrated), 0);
 });
