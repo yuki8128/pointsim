@@ -100,6 +100,9 @@ button.ghost:hover { color: var(--ink); background: var(--sunken); }
 .del { padding: 6px; width: 34px; height: 36px; line-height: 1; }
 .item-payment { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
 .item-payment input { width: 9em; }
+.coupon-input { display: flex; gap: 6px; align-items: end; }
+.coupon-input input { width: 7em; }
+.coupon-input select { width: 6.5em; padding-inline: 6px; }
 .item-payment output { display: block; padding-block: 7px; font: 600 16px/1.6 var(--font-num); }
 .item-eff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; padding: 8px 10px; border-radius: 7px; background: var(--accent-soft); font-variant-numeric: tabular-nums; }
 .item-eff:empty { display: none; }
@@ -215,7 +218,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
             <button class="ghost" id="clearNo" type="button">やめる</button>
           </span>
         </div>
-        <p class="note">URLから商品名・価格・ショップ倍率を自動で取得し、ショップごとに買いまわりの店舗数を数えます。「ショップUP」は商品ページの「○倍UP」（内訳の「アイテムポイントアップ分」）の数字です。ポイントアップがない商品は0です。24時間以内に終わるポイントアップは自動取得できないので、商品ページと違うときは手で直してください。食品など軽減税率の商品は税率を8%に切り替えてください。対象商品指定クーポンを使う商品には、値引き額（個数分の合計）を「クーポン値引き」に入力してください。</p>
+        <p class="note">URLから商品名・価格・ショップ倍率を自動で取得し、ショップごとに買いまわりの店舗数を数えます。「ショップUP」は商品ページの「○倍UP」（内訳の「アイテムポイントアップ分」）の数字です。ポイントアップがない商品は0です。24時間以内に終わるポイントアップは自動取得できないので、商品ページと違うときは手で直してください。食品など軽減税率の商品は税率を8%に切り替えてください。対象商品指定クーポンを使う商品には、円引き額（個数分の合計）または%OFFを「クーポン」に入力してください。</p>
         <div class="row-actions"><button id="refetch" type="button">価格と倍率を取り直す</button><span class="note" id="fetchMsg"></span></div>
         <div id="items"></div>
       </section>
@@ -268,7 +271,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
   <footer>
     <span>利用ポイントは1pt＝1円です。通常ポイント・ショップUP・買いまわりにはポイントで支払った分も含みます。</span>
     <span>同じショップの商品は1注文として計算します。楽天カード通常分は税込額から、カード特典分・楽天銀行＋楽天カード・5と0のつく日は税抜額から利用ポイントを引き、ショップごとに端数を切り捨てます。<a href="https://ichiba.faq.rakuten.net/detail/000031091" target="_blank" rel="noopener">楽天市場の計算例</a></span>
-    <span>商品ごとのクーポン値引きは、税込の支払額と税抜のポイント対象額から同額を引いて計算します（<a href="https://ichiba.faq.rakuten.net/detail/000031164" target="_blank" rel="noopener">楽天市場のクーポン計算例</a>）。クーポン適用後の金額が1,000円（税込）未満になったショップは買いまわりに数えません。店内全商品対象クーポンの按分、送料無料クーポン、送料、月内にすでに使った上限枠は反映していません。実際の付与は楽天の判定に従います。キャンペーンの条件は<a href="https://event.rakuten.co.jp/campaign/point-up/everyday/point/" target="_blank" rel="noopener">SPUの公式ページ</a>などで確認してください。</span>
+    <span>商品ごとのクーポン値引きは、円引きでは個数分の合計額をそのまま、%OFFでは1個ごとの値引き額（1円未満切り捨て）×個数を、税込の支払額と税抜のポイント対象額から引いて計算します（<a href="https://ichiba.faq.rakuten.net/detail/000031164" target="_blank" rel="noopener">楽天市場のクーポン計算例</a>）。クーポン適用後の金額が1,000円（税込）未満になったショップは買いまわりに数えません。店内全商品対象クーポンの按分、送料無料クーポン、送料、月内にすでに使った上限枠は反映していません。実際の付与は楽天の判定に従います。キャンペーンの条件は<a href="https://event.rakuten.co.jp/campaign/point-up/everyday/point/" target="_blank" rel="noopener">SPUの公式ページ</a>などで確認してください。</span>
     <span>このツールは個人が制作・運営しているもので、楽天グループ株式会社とは関係ありません。計算結果によって生じた損害について制作者は責任を負いません。入力内容はお使いのブラウザ内にだけ保存され、外部のサーバーには送信しません（商品情報の取得で楽天ウェブサービスに商品コードを問い合わせる場合を除く）。</span>
     <span class="credit">
       <a href="https://www.rakuten.co.jp/" target="_blank" rel="noopener">楽天市場</a>
@@ -332,7 +335,7 @@ const newId = () => "i" + (uid++) + Date.now().toString(36);
 function defaultState() {
   return {
     sample: true,
-    items: SAMPLE_ITEMS.map(x => ({ id: newId(), pointsUsed: 0, coupon: 0, ...x })),
+    items: SAMPLE_ITEMS.map(x => ({ id: newId(), pointsUsed: 0, coupon: 0, couponType: "yen", ...x })),
     mode: "marathon", priorShops: 0, priorEx: 0, campCap: 7000,
     spu: DEFAULT_SPU.map(x => ({ ...x })),
     extras: DEFAULT_EXTRAS.map(x => ({ ...x })),
@@ -355,7 +358,7 @@ function loadState() {
       if (saved) saved.basis = r.basis;
       else s.extras.push(r);
     });
-    s.items = (s.items || []).map(it => ({ ...it, id: newId(), coupon: couponOf(it), pointsUsed: requestedPointsUsedOf(it), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) }));
+    s.items = (s.items || []).map(it => ({ ...it, id: newId(), couponType: couponTypeOf(it), coupon: couponInputOf(it), pointsUsed: requestedPointsUsedOf(it), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) }));
     return { ...d, ...s };
   } catch (e) { return defaultState(); }
 }
@@ -387,9 +390,23 @@ function inclOf(it) {
 }
 const exOf = it => Math.floor(inclOf(it) * 100 / (100 + (+it.tax || 10)));
 
-function couponOf(it) {
+function couponTypeOf(it) {
+  return it.couponType === "percent" ? "percent" : "yen";
+}
+
+function couponInputOf(it) {
   const requested = Number(it.coupon);
-  return Number.isFinite(requested) ? Math.max(0, Math.floor(Math.min(requested, inclOf(it)))) : 0;
+  if (!Number.isFinite(requested)) return 0;
+  if (couponTypeOf(it) === "percent") return Math.max(0, Math.min(100, requested));
+  return Math.max(0, Math.floor(Math.min(requested, inclOf(it))));
+}
+
+function couponOf(it) {
+  const input = couponInputOf(it);
+  if (couponTypeOf(it) !== "percent") return input;
+  const unit = Math.max(0, +it.price || 0), qty = Math.max(0, +it.qty || 0);
+  const rateMillionths = Math.round(input * 10000);
+  return Math.min(inclOf(it), Math.floor(unit * rateMillionths / 1000000) * qty);
 }
 
 function discountedInclOf(it) {
@@ -600,7 +617,7 @@ function itemHtml(it) {
       <div class="f-del"><button type="button" class="ghost del" data-del="${it.id}" aria-label="この商品を削除">✕</button></div>
     </div>
     <div class="item-payment">
-      <div class="fld"><label for="coupon-${it.id}">クーポン値引き（個数分の合計）</label><input type="number" inputmode="numeric" id="coupon-${it.id}" data-k="coupon" min="0" step="1" placeholder="0"></div>
+      <div class="fld"><label for="coupon-${it.id}">クーポン</label><div class="coupon-input"><input type="number" inputmode="numeric" id="coupon-${it.id}" data-k="coupon" min="0" step="1" placeholder="0"><select id="ctype-${it.id}" data-k="couponType" aria-label="クーポンの単位"><option value="yen"${couponTypeOf(it) === "yen" ? " selected" : ""}>円引き</option><option value="percent"${couponTypeOf(it) === "percent" ? " selected" : ""}>%OFF</option></select></div></div>
       <div class="fld"><label for="used-${it.id}">利用ポイント（個数分の合計）</label><input type="number" inputmode="numeric" id="used-${it.id}" data-k="pointsUsed" min="0" step="1" placeholder="0"></div>
       <div class="fld"><label for="due-${it.id}">残り支払額</label><output id="due-${it.id}" for="p-${it.id} q-${it.id} coupon-${it.id} used-${it.id}"></output></div>
     </div>
@@ -609,10 +626,13 @@ function itemHtml(it) {
 }
 
 function updateItemPayment(it) {
-  const incl = inclOf(it), coupon = couponOf(it), afterCoupon = discountedInclOf(it), used = pointsUsedOf(it);
+  const incl = inclOf(it), coupon = couponOf(it), couponValue = couponInputOf(it), afterCoupon = discountedInclOf(it), used = pointsUsedOf(it);
+  const percent = couponTypeOf(it) === "percent";
   const couponInput = $("coupon-" + it.id);
-  couponInput.max = Math.floor(incl);
-  if (+couponInput.value !== coupon) couponInput.value = coupon || "";
+  couponInput.max = percent ? 100 : Math.floor(incl);
+  couponInput.step = percent ? "0.1" : "1";
+  couponInput.inputMode = percent ? "decimal" : "numeric";
+  if (+couponInput.value !== couponValue) couponInput.value = couponValue || "";
   const input = $("used-" + it.id);
   input.max = Math.floor(afterCoupon);
   if (+input.value !== used) input.value = used || "";
@@ -864,8 +884,8 @@ $("items").addEventListener("input", e => {
   const k = el.dataset.k;
   it[k] = el.type === "checkbox" ? el.checked : el.value;
   if (k === "pointsUsed") it.pointsUsed = requestedPointsUsedOf(it);
-  if (k === "coupon") it.coupon = couponOf(it);
-  if (k === "pointsUsed" || k === "coupon" || k === "price" || k === "qty") updateItemPayment(it);
+  if (k === "coupon" || k === "couponType") it.coupon = couponInputOf(it);
+  if (k === "pointsUsed" || k === "coupon" || k === "couponType" || k === "price" || k === "qty") updateItemPayment(it);
   if (k !== "included") state.sample = false;
   if (k === "url") {
     const p = parseUrl(el.value);
@@ -880,7 +900,11 @@ $("items").addEventListener("change", e => {
   if (k === "price" || k === "qty") {
     // 桁を打ち直している途中では利用ポイントを失わないよう、編集の確定時に上限を保存する。
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
-    if (it) { it.coupon = couponOf(it); it.pointsUsed = requestedPointsUsedOf(it); save(); }
+    if (it) { it.coupon = couponInputOf(it); it.pointsUsed = requestedPointsUsedOf(it); save(); }
+  }
+  if (k === "couponType") {
+    const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
+    if (it) { it.coupon = couponInputOf(it); updateItemPayment(it); refresh(); }
   }
   if (k === "url") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
@@ -907,7 +931,7 @@ $("addBulk").addEventListener("click", () => {
   if (state.sample) { state.items = []; state.sample = false; }
   lines.forEach(u => {
     const p = parseUrl(u);
-    const it = { id: newId(), url: p.url, name: "", shop: p.shop, _autoShop: true, price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0, coupon: 0 };
+    const it = { id: newId(), url: p.url, name: "", shop: p.shop, _autoShop: true, price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0, coupon: 0, couponType: "yen" };
     state.items.push(it);
     enqueue(it);
   });
@@ -919,7 +943,7 @@ $("addBulk").addEventListener("click", () => {
 });
 $("addBlank").addEventListener("click", () => {
   if (state.sample) { state.items = []; state.sample = false; }
-  const it = { id: newId(), url: "", name: "", shop: "", price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0, coupon: 0 };
+  const it = { id: newId(), url: "", name: "", shop: "", price: "", qty: 1, tax: 10, shopUp: 0, pointsUsed: 0, coupon: 0, couponType: "yen" };
   state.items.push(it);
   renderItems(); refresh();
   document.getElementById("u-" + it.id)?.focus();

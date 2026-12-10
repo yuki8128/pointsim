@@ -80,7 +80,7 @@ test("同じショップでは商品ごとのクーポンだけを引き、買�
   assert.equal(Object.values(r.perItem).reduce((sum, it) => sum + it.pts, 0), r.total);
 });
 
-test("保存済みクーポンは整数かつ税込小計の範囲に収め、計算対象外の商品分はカゴに入れない", () => {
+test("保存済みの円引きクーポンは整数かつ税込小計の範囲に収め、計算対象外の商品分はカゴに入れない", () => {
   const { state, calc } = openCart({ items: [
     item(1100, { coupon: -1 }),
     item(1100, { coupon: "500.9" }),
@@ -92,4 +92,37 @@ test("保存済みクーポンは整数かつ税込小計の範囲に収め、�
   assert.equal(r.coupon, 2500);
   assert.equal(r.discountedIncl, 1700);
   assert.equal(r.payable, 1700);
+});
+
+test("%OFFクーポンは1個ごとの値引き額を切り捨ててから個数分を計算する", () => {
+  const { state, calc } = openCart({ items: [item(1999, { qty: 2, coupon: 30, couponType: "percent" })] });
+  assert.equal(state.items[0].coupon, 30);
+  const r = calc(state);
+  assert.equal(r.coupon, 1198);
+  assert.equal(r.cartIncl, 3998);
+  assert.equal(r.discountedIncl, 2800);
+  assert.equal(r.discountedEx, 2436);
+  assert.equal(r.payable, 2800);
+  assert.equal(earned(r, "楽天市場 通常ポイント"), 24);
+});
+
+test("%OFFの入力値は0〜100に収め、円引きの入力値とは区別して保存する", () => {
+  const { state } = openCart({ items: [
+    item(1100, { coupon: -1, couponType: "percent" }),
+    item(1100, { coupon: 150, couponType: "percent" }),
+    item(1100, { coupon: "500.9", couponType: "yen" }),
+  ] });
+  assert.deepEqual(Array.from(state.items, it => it.coupon), [0, 100, 500]);
+  assert.deepEqual(Array.from(state.items, it => it.couponType), ["percent", "percent", "yen"]);
+});
+
+test("%OFFは小数の率でも1円未満を切り捨て、整数ちょうどの値引きを下回らない", () => {
+  const { calc, state } = openCart({ items: [
+    item(1999, { coupon: 12.5, couponType: "percent" }),
+    item(2000, { coupon: 30, couponType: "percent" }),
+  ] });
+  const r = calc(state);
+  assert.equal(r.perItem[state.items[0].id].coupon, 249);
+  assert.equal(r.perItem[state.items[1].id].coupon, 600);
+  assert.equal(r.coupon, 849);
 });
