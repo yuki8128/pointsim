@@ -455,7 +455,7 @@ test("URLを消しても自動取得した変更前価格は使わず保存済�
   const legacy = { url: "", price: 3880, qty: 1, tax: 10, priceKey: "example/12345#sku-10" };
   assert.equal(app.inclOf(auto), 0);
   assert.equal(app.inclOf(manual), 3880);
-  assert.equal(app.inclOf(legacy), 3880);
+  assert.equal(app.inclOf(legacy), 0);
 });
 
 test("URLなしの保存済み手入力商品に初めてSKU URLを設定しても価格を使う", () => {
@@ -470,6 +470,23 @@ test("URLなしの保存済み手入力商品に初めてSKU URLを設定して�
   input({ target: url });
   assert.equal(it.priceKey, app.itemProductKey(it));
   assert.equal(app.inclOf(it), 3880);
+});
+
+test("取得情報付きの旧形式商品はURLを消すと再読み込み後も価格を計算しない", () => {
+  const productUrl = "https://item.rakuten.co.jp/example/12345/?variantId=sku-10";
+  const first = openInputApp({
+    items: [{ url: productUrl, shop: "example", price: 3880, qty: 1, tax: 10, pointsUsed: 0, coupon: 0, couponType: "yen", title: "生活応援米", itemUrl: productUrl, fetchedAt: "12/10 20:00" }],
+  });
+  const it = first.app.state.items[0];
+  assert.equal(first.app.inclOf(it), 3880);
+  const input = first.elements.get("items").listeners.input[0];
+  const url = itemInput(first.element, it, "url", "url");
+  url.value = "";
+  input({ target: url });
+  assert.equal(first.app.inclOf(it), 0);
+
+  const second = openInputApp(first.saved());
+  assert.equal(second.app.inclOf(second.app.state.items[0]), 0);
 });
 
 test("旧形式の手入力倍率は移行で手入力として残り、SKU価格だけの再取得で消えない", () => {
