@@ -6,6 +6,7 @@
 
 - 静的ページのみ（`index.html` と `config.js`）。入力内容は閲覧者のブラウザの localStorage にだけ保存します。
 - `config.js` のアプリID・アクセスキーは「許可されたWebサイト」で `yuki8128.github.io` に制限しています。別ドメインで動かす場合は `config.example.js` をもとに自分のキーを設定してください。
+- `?variantId=...` 付きのURLでは選択中の種類を識別します。ただし楽天市場商品検索APIはSKUごとの価格を返さないため、自動取得には商品ページHTMLを返す自前のプロキシが必要です。`config.js` の `itemPageProxy` に `"https://例.workers.dev/?url={url}"` 形式で設定すると、選択した種類の税込価格・在庫・送料を商品ページの埋め込みデータから読み取ります。未設定のときはAPIの最小価格で誤上書きせず、手入力を促します。プロキシの利用は楽天の利用規約とアクセス負荷に配慮してください。
 - 楽天グループ株式会社とは関係のない個人の制作物です。
 
 Supported by Rakuten Developers

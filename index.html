@@ -188,6 +188,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
 .item-status .err { color: var(--warn); }
 .item-status a { color: var(--accent); }
 .item-title { font-weight: 700; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.item-title .sub { color: var(--muted); font-size: 12px; font-weight: 500; }
 .item-title a { color: inherit; text-decoration: none; }
 .item-title a:hover { text-decoration: underline; }
 .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -289,6 +290,7 @@ body { margin: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: en
 
 <script>
 const STORE_KEY = "pointsim-v1";
+const PRODUCTLESS_PRICE_KEY = "__urlless__";
 // v1 は合計倍率 shopMul を保存していたので、読み込み時に +倍の shopUp に変換する
 const CFG = window.POINTSIM_CONFIG || {};
 const API_URL = "https://openapi.rakuten.co.jp/ichibams/api/IchibaItem/Search/20260701";
@@ -338,7 +340,12 @@ const newId = () => "i" + (uid++) + Date.now().toString(36);
 function defaultState() {
   return {
     sample: true,
-    items: SAMPLE_ITEMS.map(x => ({ id: newId(), pointsUsed: 0, coupon: 0, couponType: "yen", ...x })),
+    items: SAMPLE_ITEMS.map(x => {
+      const it = { id: newId(), pointsUsed: 0, coupon: 0, couponType: "yen", ...x };
+      it.priceKey = itemProductKey(it);
+      if (+it.shopUp > 0) it.shopUpKey = it.priceKey;
+      return it;
+    }),
     mode: "marathon", priorShops: 0, priorEx: 0, campCap: 7000,
     spu: DEFAULT_SPU.map(x => ({ ...x })),
     extras: DEFAULT_EXTRAS.map(x => ({ ...x })),
@@ -362,7 +369,26 @@ function loadState() {
       if (saved) saved.basis = r.basis;
       else s.extras.push(r);
     });
-    s.items = (s.items || []).map(it => ({ ...it, id: newId(), couponType: couponTypeOf(it), coupon: couponInputOf(it), pointsUsed: requestedPointsUsedOf(it), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) }));
+    s.items = (s.items || []).map(it => {
+      const key = itemProductKey(it);
+      const migrated = { ...it, priceKey: it.priceKey ?? key, id: newId(), status: it.status === "loading" ? "" : it.status, shopUp: it.shopUp ?? Math.max(0, (+it.shopMul || 1) - 1) };
+      const noAutoEvidence = !it.itemUrl && !it.fetchedAt && !it.apiRate && !it.title;
+      const sampleItem = (it.shop || "").startsWith("sample-");
+      if (+it.price > 0 && it.priceSource == null && noAutoEvidence && !sampleItem) migrated.priceSource = "manual";
+      if (!(it.url || "").trim() && !migrated.priceKey && migrated.priceSource === "manual") migrated.priceKey = PRODUCTLESS_PRICE_KEY;
+      if (migrated.priceKey === PRODUCTLESS_PRICE_KEY && migrated.priceSource === "manual" && isKnownProductUrl(parseUrl(it.url))) migrated.priceKey = key;
+      if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null && (it.shop || "").startsWith("sample-") && key) migrated.shopUpKey = key;
+      if (+migrated.shopUp > 0 && migrated.shopUpSource == null && migrated.shopUpKey == null) {
+        if (noAutoEvidence) {
+          migrated.shopUpSource = "manual";
+          migrated.shopUpKey = "";
+        } else migrated.shopUpKey = key;
+      }
+      migrated.couponType = couponTypeOf(migrated);
+      migrated.coupon = couponInputOf(migrated);
+      migrated.pointsUsed = requestedPointsUsedOf(migrated);
+      return migrated;
+    });
     s.shopCoupons = normalizeShopCoupons(s.items, s.shopCoupons);
     return { ...d, ...s };
   } catch (e) { return defaultState(); }
@@ -375,23 +401,60 @@ function parseUrl(u) {
   u = (u || "").trim();
   if (!u) return null;
   let url;
-  try { url = new URL(u); } catch (e) { return { url: u, shop: "", code: "" }; }
+  try { url = new URL(u); } catch (e) { return { url: u, shop: "", code: "", protocol: "" }; }
   const host = url.hostname;
   const parts = url.pathname.split("/").filter(Boolean);
-  if (/(^|\.)item\.rakuten\.co\.jp$/.test(host) && parts.length >= 1) return { url: u, shop: parts[0], code: parts[1] || "", ichiba: true };
+  const variantId = url.searchParams.get("variantId") || "";
+  const withProtocol = x => ({ ...x, protocol: url.protocol });
+  const withVariant = x => withProtocol(variantId ? { ...x, variantId } : x);
+  if (/(^|\.)item\.rakuten\.co\.jp$/.test(host) && parts.length >= 1) return withVariant({ url: u, shop: parts[0], code: parts[1] || "", ichiba: true });
   if (host === "biccamera.rakuten.co.jp" && /^https?:$/.test(url.protocol)) {
     const item = url.pathname.match(/^\/item\/([^/]+)\/?$/);
-    if (item) return { url: u, shop: "biccamera", code: item[1], ichiba: true };
+    if (item) return withVariant({ url: u, shop: "biccamera", code: item[1], ichiba: true });
   }
-  if (/books\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "楽天ブックス", code: parts.join("/") };
-  if (/24\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "Rakuten24", code: parts.join("/") };
-  if (/fashion\.rakuten\.co\.jp$/.test(host)) return { url: u, shop: "Rakuten Fashion", code: parts.join("/") };
-  return { url: u, shop: "", code: parts.join("/") };
+  if (host === "brandavenue.rakuten.co.jp" && parts[0] === "item" && parts[1]) return withProtocol({ url: u, shop: "Rakuten Fashion", code: parts[1] });
+  if (/books\.rakuten\.co\.jp$/.test(host)) return withProtocol({ url: u, shop: "楽天ブックス", code: parts.join("/") });
+  if (/24\.rakuten\.co\.jp$/.test(host)) return withProtocol({ url: u, shop: "Rakuten24", code: parts.join("/") });
+  if (/fashion\.rakuten\.co\.jp$/.test(host)) return withProtocol({ url: u, shop: "Rakuten Fashion", code: parts.join("/") });
+  return withProtocol({ url: u, shop: "", code: parts.join("/") });
+}
+
+function productKeyOf(p) {
+  if (!p || !p.code || !/^https?:$/.test(p.protocol || "")) return "";
+  if (p.ichiba) return `${p.shop}/${p.code}` + (p.variantId ? `#${p.variantId}` : "");
+  let host = "";
+  try { host = new URL(p.url).hostname; } catch (e) {}
+  const owner = p.shop || host;
+  return owner ? `${owner}/${p.code}` : "";
+}
+
+function itemProductKey(it) {
+  return productKeyOf(parseUrl(it.url));
+}
+
+function isKnownProductUrl(p) {
+  return !!productKeyOf(p);
+}
+
+function isPriceUsable(it) {
+  const current = itemProductKey(it);
+  if (!current) return !it.priceKey || it.priceSource === "manual";
+  return it.priceKey === current;
+}
+
+function shopUpRateOf(it) {
+  const rate = Math.max(0, +it.shopUp || 0);
+  if (!rate) return 0;
+  const current = itemProductKey(it);
+  if (it.shopUpSource === "auto") return it.shopUpKey === current ? rate : 0;
+  if (it.shopUpSource !== "manual" && it.shopUpKey && it.shopUpKey !== current) return 0;
+  return rate;
 }
 
 /* ---------- 計算（純関数） ---------- */
 function inclOf(it) {
-  return Math.max(0, +it.price || 0) * Math.max(0, +it.qty || 0);
+  const price = isPriceUsable(it) ? +it.price || 0 : 0;
+  return Math.max(0, price) * Math.max(0, +it.qty || 0);
 }
 const exOf = it => Math.floor(inclOf(it) * 100 / (100 + (+it.tax || 10)));
 
@@ -403,12 +466,13 @@ function couponInputOf(it) {
   const requested = Number(it.coupon);
   if (!Number.isFinite(requested)) return 0;
   if (couponTypeOf(it) === "percent") return Math.max(0, Math.min(100, requested));
-  return Math.max(0, Math.floor(Math.min(requested, inclOf(it))));
+  const input = Math.max(0, Math.floor(requested));
+  return isPriceUsable(it) ? Math.min(input, inclOf(it)) : input;
 }
 
 function couponOf(it) {
   const input = couponInputOf(it);
-  if (couponTypeOf(it) !== "percent") return input;
+  if (couponTypeOf(it) !== "percent") return Math.min(input, inclOf(it));
   const unit = Math.max(0, +it.price || 0), qty = Math.max(0, +it.qty || 0);
   const rateMillionths = Math.round(input * 10000);
   return Math.min(inclOf(it), Math.floor(unit * rateMillionths / 1000000) * qty);
@@ -435,9 +499,12 @@ function shopCouponAmountOf(entry, totalIncl) {
 
 function normalizeShopCoupons(items, raw) {
   const totals = new Map();
+  const unconfirmed = new Set();
   items.forEach(it => {
     const shop = (it.shop || "").trim();
-    if (shop) totals.set(shop, (totals.get(shop) || 0) + inclOf(it));
+    if (!shop) return;
+    totals.set(shop, (totals.get(shop) || 0) + inclOf(it));
+    if (!isPriceUsable(it)) unconfirmed.add(shop);
   });
   const normalized = {};
   Object.entries(raw || {}).forEach(([key, entry]) => {
@@ -445,7 +512,8 @@ function normalizeShopCoupons(items, raw) {
     if (!shop || !totals.has(shop)) return;
     const type = shopCouponTypeOf(entry);
     const withType = { coupon: entry?.coupon, couponType: type };
-    normalized[shop] = { couponType: type, coupon: shopCouponInputOf(withType, totals.get(shop) || 0) };
+    const cap = unconfirmed.has(shop) ? Number.MAX_SAFE_INTEGER : totals.get(shop) || 0;
+    normalized[shop] = { couponType: type, coupon: shopCouponInputOf(withType, cap) };
   });
   return normalized;
 }
@@ -503,7 +571,9 @@ function discountedExOf(it) {
 
 function requestedPointsUsedOf(it) {
   const requested = Number(it.pointsUsed);
-  return Number.isFinite(requested) ? Math.max(0, Math.floor(Math.min(requested, inclOf(it)))) : 0;
+  if (!Number.isFinite(requested)) return 0;
+  const input = Math.max(0, Math.floor(requested));
+  return isPriceUsable(it) ? Math.min(input, inclOf(it)) : input;
 }
 
 function pointsUsedAfterCoupon(it, coupon) {
@@ -579,7 +649,7 @@ function calc(s) {
       p.incl = Math.max(0, p.listIncl - p.coupon);
       p.ex = Math.max(0, p.listEx - p.coupon);
       p.used = pointsUsedAfterCoupon(it, p.coupon);
-      const shopPts = Math.floor(p.ex * Math.max(0, +it.shopUp || 0) / 100);
+      const shopPts = Math.floor(p.ex * shopUpRateOf(it) / 100);
       p.pts = s.ovOn ? 0 : shopPts;
       g.incl += p.incl; g.ex += p.ex; g.coupon += p.coupon; g.itemCoupon += p.itemCoupon; g.shopCoupon += p.shopCoupon; g.used += p.used; g.shopPts += shopPts;
     });
@@ -608,7 +678,7 @@ function calc(s) {
   s.spu.filter(r => r.on).forEach(r => lines.push({ ...ruleLine(r), group: "SPU" }));
 
   const shopPts = groups.reduce((a, g) => a + g.shopPts, 0);
-  const shopUpW = discountedEx ? includedItems.reduce((a, it) => a + perItem[it.id].ex * Math.max(0, +it.shopUp || 0), 0) / discountedEx : 0;
+  const shopUpW = discountedEx ? includedItems.reduce((a, it) => a + perItem[it.id].ex * shopUpRateOf(it), 0) / discountedEx : 0;
   if (shopPts > 0) lines.push({ label: "ショップUP", mult: shopUpW, pts: shopPts, raw: shopPts, group: "shop" });
 
   let camp = null;
@@ -700,12 +770,13 @@ function shopCouponHtml(shop, its, shopIndex) {
   const entry = state.shopCoupons?.[shop] || {};
   const type = shopCouponTypeOf(entry);
   const total = its.reduce((sum, it) => sum + inclOf(it), 0);
-  const value = shopCouponInputOf(entry, total);
+  const cap = its.some(it => !isPriceUsable(it)) ? Number.MAX_SAFE_INTEGER : total;
+  const value = shopCouponInputOf(entry, cap);
   const percent = type === "percent";
   const inputId = `shop-coupon-${shopIndex}`;
   return `<div class="shop-coupon">
     <div><label for="${inputId}">店内全商品クーポン</label><small>商品額の割合で按分</small></div>
-    <div class="coupon-input"><input type="number" inputmode="${percent ? "decimal" : "numeric"}" id="${inputId}" data-shop-coupon-input data-shop="${esc(shop)}" min="0" max="${percent ? 100 : Math.floor(total)}" step="${percent ? "0.1" : "1"}" value="${esc(value || "")}" placeholder="0"><select data-shop-coupon-type data-shop="${esc(shop)}" aria-label="${esc(shop)}の店内全商品クーポンの単位"><option value="yen"${percent ? "" : " selected"}>円引き</option><option value="percent"${percent ? " selected" : ""}>%OFF</option></select></div>
+    <div class="coupon-input"><input type="number" inputmode="${percent ? "decimal" : "numeric"}" id="${inputId}" data-shop-coupon-input data-shop="${esc(shop)}" min="0" max="${percent ? 100 : Math.floor(cap)}" step="${percent ? "0.1" : "1"}" value="${esc(value || "")}" placeholder="0"><select data-shop-coupon-type data-shop="${esc(shop)}" aria-label="${esc(shop)}の店内全商品クーポンの単位"><option value="yen"${percent ? "" : " selected"}>円引き</option><option value="percent"${percent ? " selected" : ""}>%OFF</option></select></div>
   </div>`;
 }
 
@@ -713,8 +784,9 @@ function itemHtml(it) {
   const p = it.url ? parseUrl(it.url) : null;
   const safeHref = it.url && /^https?:\/\//.test(it.url) ? esc(it.url) : "";
   const link = it.itemUrl && /^https:\/\//.test(it.itemUrl) ? esc(it.itemUrl) : safeHref;
+  const variant = it.variantLabel ? ` <span class="sub">${esc(it.variantLabel)}</span>` : "";
   return `<div class="item" data-id="${it.id}">
-    ${it.title ? `<div class="item-title" id="title-${it.id}">${link ? `<a href="${link}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>` : ""}
+    ${it.title ? `<div class="item-title" id="title-${it.id}">${link ? `<a href="${link}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}${variant}</div>` : ""}
     <div class="item-bar">
       <label class="item-toggle">
         <span class="switch"><input type="checkbox" role="switch" id="inc-${it.id}" data-k="included" aria-labelledby="include-${it.id} ${it.title ? "title" : "n"}-${it.id}"${isIncluded(it) ? " checked" : ""}><i></i></span>
@@ -732,7 +804,7 @@ function itemHtml(it) {
       <div class="f-price"><label for="p-${it.id}">価格（税込）</label><input type="number" id="p-${it.id}" data-k="price" min="0" step="1" value="${esc(it.price)}"></div>
       <div class="f-qty"><label for="q-${it.id}">個数</label><input type="number" id="q-${it.id}" data-k="qty" min="1" step="1" value="${esc(it.qty)}"></div>
       <div class="f-tax"><label for="t-${it.id}">税率</label><select id="t-${it.id}" data-k="tax"><option value="10"${+it.tax === 10 ? " selected" : ""}>10%</option><option value="8"${+it.tax === 8 ? " selected" : ""}>8%</option></select></div>
-      <div class="f-mul"><label for="x-${it.id}">ショップUP（+倍）</label><input type="number" id="x-${it.id}" data-k="shopUp" min="0" step="1" value="${esc(it.shopUp)}"></div>
+      <div class="f-mul"><label for="x-${it.id}">ショップUP（+倍）</label><input type="number" id="x-${it.id}" data-k="shopUp" min="0" step="1" value="${esc(shopUpRateOf(it))}"></div>
       <div class="f-del"><button type="button" class="ghost del" data-del="${it.id}" aria-label="この商品を削除">✕</button></div>
     </div>
     <div class="item-payment">
@@ -752,14 +824,17 @@ function updateItemPayment(it, payment) {
   couponInput.step = percent ? "0.1" : "1";
   couponInput.inputMode = percent ? "decimal" : "numeric";
   if (+couponInput.value !== couponValue) couponInput.value = couponValue || "";
+  const unconfirmed = !isPriceUsable(it);
+  const shownUsed = unconfirmed ? requestedPointsUsedOf(it) : used;
   const input = $("used-" + it.id);
-  input.max = Math.floor(afterCoupon);
-  if (+input.value !== used) input.value = used || "";
+  input.max = unconfirmed ? Number.MAX_SAFE_INTEGER : Math.floor(afterCoupon);
+  if (+input.value !== shownUsed) input.value = shownUsed || "";
   $("due-" + it.id).value = yen(afterCoupon - used);
 }
 
-function shopCouponTotalInput(shop) {
-  return state.items.filter(it => (it.shop || "").trim() === shop).reduce((sum, it) => sum + inclOf(it), 0);
+function shopCouponStorageCap(shop) {
+  const items = state.items.filter(it => (it.shop || "").trim() === shop);
+  return items.some(it => !isPriceUsable(it)) ? Number.MAX_SAFE_INTEGER : items.reduce((sum, it) => sum + inclOf(it), 0);
 }
 
 function updateShopCouponInputs() {
@@ -770,9 +845,10 @@ function updateShopCouponInputs() {
     const entry = state.shopCoupons?.[shop] || {};
     const type = shopCouponTypeOf(entry);
     const percent = type === "percent";
-    const value = shopCouponInputOf(entry, shopCouponTotalInput(shop));
+    const cap = shopCouponStorageCap(shop);
+    const value = shopCouponInputOf(entry, cap);
     const typeInput = types.find(el => el.dataset.shop === shop);
-    input.max = percent ? 100 : Math.floor(shopCouponTotalInput(shop));
+    input.max = percent ? 100 : Math.floor(cap);
     input.step = percent ? "0.1" : "1";
     input.inputMode = percent ? "decimal" : "numeric";
     if (typeInput && typeInput.value !== type) typeInput.value = type;
@@ -789,7 +865,7 @@ function updateShopCoupon(el) {
   if ("shopCouponType" in el.dataset) entry.couponType = el.value;
   else entry.coupon = el.value;
   entry.couponType = shopCouponTypeOf(entry);
-  entry.coupon = shopCouponInputOf(entry, shopCouponTotalInput(shop));
+  entry.coupon = shopCouponInputOf(entry, shopCouponStorageCap(shop));
   state.sample = false;
   updateShopCouponInputs();
   refresh();
@@ -921,15 +997,20 @@ function refresh() { save(); renderSummary(); }
 
 /* ---------- 楽天ウェブサービス 商品検索API ---------- */
 function statusHtml(it) {
+  const stale = !isPriceUsable(it) && (+it.price || 0) > 0
+    ? `<span class="err">URL変更前の価格は計算に使っていません。価格を確認してください。<button type="button" class="ghost" style="padding:1px 5px;font-size:11px" data-use-price="${it.id}">この価格を手入力として使う</button></span>`
+    : "";
   if (it.status === "loading") return `<span class="spin" aria-hidden="true"></span><span>${esc(it.progress || "商品情報を取得中…")}</span>`;
-  if (it.status === "err") return `<span class="err">${esc(it.errMsg)}</span>`;
-  if (it.status !== "ok") return "";
+  if (it.status === "err") return `<span class="err">${esc(it.errMsg)}</span>` + stale;
+  if (it.status !== "ok") return stale;
   const bits = [];
-  bits.push(it.availability === 0 ? '<span class="err">在庫切れ</span>' : "在庫あり");
-  bits.push(it.postageFlag === 1 ? "送料別" : "送料込み");
+  if (it.availability === 0) bits.push('<span class="err">在庫切れ</span>');
+  else if (it.availability === 1) bits.push("在庫あり");
+  if (it.postageFlag === 1) bits.push("送料別");
+  else if (it.postageFlag === 0) bits.push("送料込み");
   if ((+it.apiRate || 1) > 1) bits.push(`${esc(it.apiRate - 1)}倍UP` + (it.ptEnd && !String(it.ptEnd).startsWith("9999") ? `（${esc(String(it.ptEnd).slice(0, 16))} まで）` : ""));
   if (it.fetchedAt) bits.push(`${esc(it.fetchedAt)} 取得`);
-  return bits.map(b => `<span>${b}</span>`).join("");
+  return bits.map(b => `<span>${b}</span>`).join("") + stale;
 }
 
 // ブラウザの fetch は Origin ヘッダーを付けるので「許可されたWebサイト」の判定が通る（JSONPでは通らない）
@@ -977,19 +1058,24 @@ async function runQueue() {
     const id = queue.shift();
     const it = state.items.find(x => x.id === id);
     if (!it) continue;
+    const lookupKey = itemProductKey(it);
     try {
-      applyItem(it, await lookup(parseUrl(it.url), msg => {
+      const result = await lookup(parseUrl(it.url), msg => {
+        if (itemProductKey(it) !== lookupKey) return;
         it.progress = msg;
         const el = document.querySelector(`.item[data-id="${it.id}"] .item-status span:last-child`);
         if (el) el.textContent = msg;
-      }));
+      });
+      if (itemProductKey(it) === lookupKey) applyItem(it, result);
     }
     catch (e) {
-      it.status = "err"; it.progress = "";
-      it.errMsg = e.code === "too_many_requests" ? "アクセスが集中しています。少し待って「価格と倍率を取り直す」を押してください。"
-        : e.notFound ? "このURLから商品を特定できませんでした。販売終了か、商品数の多いショップ（300件を超える）の可能性があります。価格とショップUPを手で入力してください。"
-        : /REFERRER|NOT_ALLOWED/.test(e.code || "") ? "このページのドメインは楽天ウェブサービスに許可されていないため、自動取得できません。"
-        : "商品情報を取得できませんでした。価格とショップUPを手で入力してください。";
+      if (itemProductKey(it) === lookupKey) {
+        it.status = "err"; it.progress = "";
+        it.errMsg = e.code === "too_many_requests" ? "アクセスが集中しています。少し待って「価格と倍率を取り直す」を押してください。"
+          : e.notFound ? "このURLから商品を特定できませんでした。販売終了か、商品数の多いショップ（300件を超える）の可能性があります。価格とショップUPを手で入力してください。"
+          : /REFERRER|NOT_ALLOWED/.test(e.code || "") ? "このページのドメインは楽天ウェブサービスに許可されていないため、自動取得できません。"
+          : "商品情報を取得できませんでした。価格とショップUPを手で入力してください。";
+      }
     }
     renderItems(); refresh();
   }
@@ -997,7 +1083,7 @@ async function runQueue() {
   $("fetchMsg").textContent = "";
 }
 const SHOP_SCAN_PAGES = 10; // 30件×10ページ＝300商品まで。毎秒1件の制限があるので最大10秒ほどかかる
-async function lookup(p, onProgress) {
+async function lookupApiHit(p, onProgress) {
   // APIの itemCode は「ショップ:数字の商品ID」で、URLの商品管理番号とは別物。どちらも itemUrl で照合する
   const match = list => (list || []).find(x => {
     const item = parseUrl(x.itemUrl);
@@ -1028,22 +1114,155 @@ async function lookup(p, onProgress) {
   }
   const e = new Error("not found"); e.notFound = true; throw e;
 }
+
+function itemPageProxyUrl(u) {
+  const proxy = CFG.itemPageProxy || "";
+  if (!proxy) return "";
+  if (typeof proxy === "function") return proxy(u);
+  return proxy.includes("{url}") ? proxy.replace("{url}", encodeURIComponent(u)) : proxy + encodeURIComponent(u);
+}
+
+function decodeItemPage(buffer, contentType) {
+  const bytes = new Uint8Array(buffer);
+  const head = Array.from(bytes.slice(0, 2048), b => b < 128 ? String.fromCharCode(b) : " ").join("");
+  const charset = ((contentType || "").match(/charset=([\w-]+)/i)?.[1] || head.match(/charset=["']?([\w-]+)/i)?.[1] || "euc-jp").toLowerCase();
+  try { return new TextDecoder(charset).decode(bytes); }
+  catch (e) { return new TextDecoder("utf-8").decode(bytes); }
+}
+
+function extractSkuVariant(html, variantId) {
+  const m = html.match(/<script[^>]*id=["']item-page-app-data["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!m) return null;
+  let data;
+  try { data = JSON.parse(m[1]); }
+  catch (e) { return null; }
+  const info = data?.newApi?.itemInfoSku || data?.api?.data?.itemInfoSku || data?.api?.itemInfoSku;
+  const sku = (info?.sku || []).find(x => x.variantId === variantId && !x.hidden);
+  if (!sku) return null;
+  const purchase = (info?.purchaseInfo?.sku || []).find(x => x.variantId === variantId);
+  const quantity = purchase?.newPurchaseSku?.quantity;
+  const price = Number(sku.taxIncludedPrice);
+  return {
+    variantId,
+    label: (sku.selectorValues || []).join(" / "),
+    title: info.title || "",
+    shopName: data?.shop?.shopName || "",
+    price: Number.isFinite(price) ? price : null,
+    taxRate: Number(info.payment?.taxRate) || 0,
+    availability: quantity === 0 ? 0 : quantity > 0 ? 1 : undefined,
+    postageFlag: sku.shipping?.postageIncluded === false ? 1 : sku.shipping?.postageIncluded === true ? 0 : undefined,
+  };
+}
+
+async function fetchSkuVariant(p) {
+  const endpoint = itemPageProxyUrl(p.url);
+  if (!endpoint) return { reason: "no_proxy" };
+  const res = await fetch(endpoint);
+  if (!res.ok) return { reason: "http_" + res.status };
+  const html = decodeItemPage(await res.arrayBuffer(), res.headers?.get?.("content-type") || "");
+  const sku = extractSkuVariant(html, p.variantId);
+  return sku ? { sku } : { reason: "not_found" };
+}
+
+async function lookup(p, onProgress) {
+  const productKey = productKeyOf(p);
+  if (!p.variantId) {
+    const hit = await lookupApiHit(p, onProgress);
+    hit.productKey = productKey;
+    return hit;
+  }
+  if (onProgress) onProgress("種類別の価格を商品ページから確認しています…");
+  const variantPromise = (async () => {
+    try { return await fetchSkuVariant(p); }
+    catch (e) { return { reason: "fetch_failed" }; }
+  })();
+  let hit = null, hitError = null;
+  try { hit = await lookupApiHit(p, onProgress); }
+  catch (e) { hitError = e; }
+  const result = await variantPromise;
+  const sku = result?.sku;
+  if (sku && Number.isFinite(sku.price)) {
+    const merged = {
+      ...(hit || {}),
+      itemName: hit?.itemName || sku.title,
+      itemUrl: hit?.itemUrl || p.url,
+      shopCode: hit?.shopCode || p.shop,
+      shopName: hit?.shopName || sku.shopName,
+      itemPrice: sku.price,
+      taxFlag: 0,
+      availability: sku.availability ?? hit?.availability,
+      postageFlag: sku.postageFlag ?? hit?.postageFlag,
+      variantId: p.variantId,
+      variantLabel: sku.label,
+      variantTaxRate: sku.taxRate,
+      productKey,
+    };
+    if (!hit) merged.lookupMissing = hitError?.notFound ? "not_found" : hitError?.code || "lookup_failed";
+    return merged;
+  }
+  if (hit) return { ...hit, variantId: p.variantId, variantPriceMissing: result?.reason || "not_found", productKey };
+  if (hitError) throw hitError;
+  const e = new Error("not found");
+  e.notFound = true;
+  throw e;
+}
+
 function applyItem(it, x) {
-  it.title = x.itemName || "";
+  if (x.itemName !== undefined) it.title = x.itemName || "";
   if (!it.name) it.name = "";
-  it.itemUrl = x.itemUrl || "";
+  if (x.itemUrl !== undefined) it.itemUrl = x.itemUrl || "";
+  if (x.variantId && it.itemUrl) {
+    try {
+      const u = new URL(it.itemUrl);
+      u.searchParams.set("variantId", x.variantId);
+      it.itemUrl = u.toString();
+    } catch (e) {}
+  }
   it.shop = x.shopCode || it.shop;
-  it.shopName = x.shopName || "";
-  const base = +x.itemPrice || 0;
-  it.price = x.taxFlag === 1 ? Math.round(base * (100 + (+it.tax || 10)) / 100) : base;
-  it.pointsUsed = requestedPointsUsedOf(it);
-  it.apiRate = +x.pointRate || 1;
-  it.shopUp = it.apiRate - 1; // APIの pointRate は通常分1倍を含む合計（「9倍UP」なら10）
+  it.shopName = x.shopName || it.shopName || "";
+  it.variantId = x.variantId || "";
+  it.variantLabel = x.variantLabel || "";
+  const resultProductKey = x.productKey ?? itemProductKey(it);
+  if (+x.variantTaxRate && it.taxSource !== "manual") {
+    it.tax = Math.round(+x.variantTaxRate * 100);
+    it.taxSource = "auto";
+  } else if (!x.variantTaxRate && it.taxSource === "auto") {
+    it.tax = 10;
+    it.taxSource = "";
+  }
+  if (!x.variantPriceMissing) {
+    const base = +x.itemPrice || 0;
+    it.price = x.taxFlag === 1 ? Math.round(base * (100 + (+it.tax || 10)) / 100) : base;
+    it.priceKey = resultProductKey;
+    it.priceSource = "auto";
+    it.pointsUsed = requestedPointsUsedOf(it);
+  }
+  if (x.pointRate !== undefined) {
+    it.apiRate = +x.pointRate || 1;
+    it.shopUp = it.apiRate - 1; // APIの pointRate は通常分1倍を含む合計（「9倍UP」なら10）
+    it.shopUpSource = "auto";
+    it.shopUpKey = resultProductKey;
+  } else {
+    it.apiRate = undefined;
+  }
   it.ptEnd = x.pointRateEndTime || "";
   it.availability = x.availability;
   it.postageFlag = x.postageFlag;
   const d = new Date();
   it.fetchedAt = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (x.variantPriceMissing) {
+    if (it.priceSource !== "manual" && it.priceKey == null && itemProductKey(it)) it.priceKey = "__unconfirmed__";
+    it.status = "err"; it.progress = "";
+    it.errMsg = x.variantPriceMissing === "no_proxy"
+      ? "URLの variantId で選ばれた種類別の価格は、商品検索APIでは取得できません。config.js に itemPageProxy を設定するか、価格を手で入力してください。"
+      : "variantId に対応する種類別の価格を商品ページから読み取れませんでした。価格を手で入力してください。";
+    return;
+  }
+  if (x.lookupMissing) {
+    it.status = "err"; it.progress = "";
+    it.errMsg = "種類別の価格は取得できましたが、商品検索APIでショップ倍率などを確認できませんでした。ショップUPを確認してください。";
+    return;
+  }
   it.status = "ok"; it.errMsg = ""; it.progress = "";
 }
 
@@ -1063,12 +1282,30 @@ $("items").addEventListener("input", e => {
   const el = e.target, row = el.closest(".item"); if (!row || !el.dataset.k) return;
   const it = state.items.find(x => x.id === row.dataset.id); if (!it) return;
   const k = el.dataset.k;
+  const oldKey = k === "url" ? itemProductKey(it) : "";
   if (k !== "shop") it[k] = el.type === "checkbox" ? el.checked : el.value;
+  if (k === "price") {
+    it.priceSource = "manual";
+    it.priceKey = itemProductKey(it) || PRODUCTLESS_PRICE_KEY;
+  }
+  if (k === "tax") it.taxSource = "manual";
+  if (k === "shopUp") { it.shopUpSource = "manual"; it.shopUpKey = ""; }
   if (k === "pointsUsed") it.pointsUsed = requestedPointsUsedOf(it);
   if (k === "coupon" || k === "couponType") it.coupon = couponInputOf(it);
   if (k === "pointsUsed" || k === "coupon" || k === "couponType" || k === "price" || k === "qty") updateItemPayment(it);
   if (k !== "included") state.sample = false;
   if (k === "url") {
+    const newKey = itemProductKey(it);
+    if (it.priceKey == null && oldKey) it.priceKey = oldKey;
+    if (it.taxSource === "auto" && oldKey !== newKey) {
+      it.tax = 10;
+      it.taxSource = "";
+      const taxInput = row.querySelector('[data-k="tax"]');
+      if (taxInput) taxInput.value = "10";
+    }
+    if (it.shopUpSource !== "manual" && +it.shopUp > 0 && !it.shopUpKey && oldKey) it.shopUpKey = oldKey;
+    const shopUpInput = row.querySelector('[data-k="shopUp"]');
+    if (shopUpInput) shopUpInput.value = String(shopUpRateOf(it));
     const p = parseUrl(el.value);
     if (p && p.shop && (!it.shop || it._autoShop)) { it.shop = p.shop; it._autoShop = true; row.querySelector('[data-k="shop"]').value = p.shop; }
   }
@@ -1095,7 +1332,11 @@ $("items").addEventListener("change", e => {
   }
   if (k === "url") {
     const it = state.items.find(x => x.id === e.target.closest(".item")?.dataset.id);
-    if (it) { it.title = ""; it.shopName = ""; it.status = ""; enqueue(it); }
+    if (it) {
+      const newKey = itemProductKey(it);
+      if (it.priceKey === PRODUCTLESS_PRICE_KEY && it.priceSource === "manual" && isKnownProductUrl(parseUrl(it.url))) it.priceKey = newKey;
+      it.title = ""; it.shopName = ""; it.status = ""; enqueue(it);
+    }
   }
   if (k === "shop" || k === "url") requestAnimationFrame(regroupAfterEdit);
 });
@@ -1108,6 +1349,17 @@ $("refetch").addEventListener("click", () => {
   renderItems(); refresh();
 });
 $("items").addEventListener("click", e => {
+  const usePrice = e.target.closest("[data-use-price]");
+  if (usePrice) {
+    const it = state.items.find(x => x.id === usePrice.dataset.usePrice);
+    if (it) {
+      it.priceSource = "manual";
+      it.priceKey = itemProductKey(it) || PRODUCTLESS_PRICE_KEY;
+      state.sample = false;
+      renderItems(); refresh();
+    }
+    return;
+  }
   const b = e.target.closest("[data-del]"); if (!b) return;
   state.items = state.items.filter(x => x.id !== b.dataset.del);
   pruneShopCoupons();

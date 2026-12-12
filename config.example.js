@@ -3,4 +3,7 @@
 window.POINTSIM_CONFIG = {
   applicationId: "",
   accessKey: "",
+  // variantId付きURLのSKU価格を取得する場合だけ、商品ページHTMLを返す自前のプロキシを設定する
+  // 例: "https://example.workers.dev/?url={url}"
+  itemPageProxy: "",
 };
